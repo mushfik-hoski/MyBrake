@@ -1,0 +1,16 @@
+# MyBrake
+
+A small Windows video converter with its own design, built on HandBrakeCLI 1.11.2.
+
+- `src/index.html` - the whole app screen (design and logic)
+- `src-tauri/` - the engine part that runs HandBrakeCLI (Tauri, Rust)
+- `app-icon.svg` - the logo
+- `.github/workflows/build.yml` - builds the installer on GitHub
+
+## Get a new installer
+
+Every change pushed to `main` builds a new installer automatically.
+Open the **Actions** tab, click the newest green run, and download **MyBrake-Setup** under Artifacts.
+You can also start a build by hand: Actions > Build MyBrake > Run workflow.
+
+Your HandBrake presets (`%AppData%\HandBrake\presets.json`) are only read, never changed.

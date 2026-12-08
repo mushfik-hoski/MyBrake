@@ -2,7 +2,7 @@ name: Build MyBrake
 
 on:
   push:
-    branches: [mybrake-app]
+    branches: [main, mybrake-app]
   workflow_dispatch:
 
 permissions:
