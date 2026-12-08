@@ -198,7 +198,7 @@ fn exists(path: String) -> bool {
     Path::new(&path).exists()
 }
 
-const RELEASES_API: &str = "https://api.github.com/repos/mushfik-hoski/MyBrake/releases/latest";
+const RELEASES_LATEST: &str = "https://github.com/mushfik-hoski/MyBrake/releases/latest";
 const RELEASES_DL: &str = "https://github.com/mushfik-hoski/MyBrake/releases/download/";
 
 fn curl(args: &[&str]) -> Result<Vec<u8>, String> {
@@ -223,18 +223,16 @@ fn version_parts(v: &str) -> Vec<u64> {
 async fn check_update(app: AppHandle) -> Result<Value, String> {
     let current = app.package_info().version.to_string();
     tauri::async_runtime::spawn_blocking(move || {
-        let r: Value = serde_json::from_slice(&curl(&[RELEASES_API])?).map_err(|e| e.to_string())?;
-        let tag = r["tag_name"].as_str().unwrap_or("");
-        if version_parts(tag) <= version_parts(&current) {
+        // follow the releases/latest redirect instead of the API, which allows only 60 checks an hour per network
+        let end = curl(&["-I", "-o", "NUL", "-w", "%{url_effective}", RELEASES_LATEST])?;
+        let end = String::from_utf8_lossy(&end);
+        let version = end.rsplit_once("/tag/v").map(|(_, v)| v.trim()).unwrap_or("");
+        if version.is_empty() || !version.chars().all(|c| c.is_ascii_digit() || c == '.')
+            || version_parts(version) <= version_parts(&current) {
             return Ok(Value::Null);
         }
-        let url = r["assets"].as_array().into_iter().flatten()
-            .filter_map(|a| a["browser_download_url"].as_str())
-            .find(|u| u.ends_with("-setup.exe"));
-        Ok(match url {
-            Some(u) => json!({ "version": tag.trim_start_matches('v'), "url": u }),
-            None => Value::Null,
-        })
+        let url = format!("{RELEASES_DL}v{version}/MyBrake_{version}_x64-setup.exe");
+        Ok(json!({ "version": version, "url": url }))
     })
     .await
     .map_err(|e| e.to_string())?
