@@ -100,9 +100,8 @@
   .tool[aria-pressed="true"]{background:var(--accent-soft);border-color:var(--accent)}
   .tool.ghost{color:var(--muted)}
 
-  .chips{display:flex;gap:10px;flex-wrap:wrap}
-  .chip{display:flex;align-items:center;gap:8px;border:0;border-radius:999px;padding:6px 16px 6px 6px;font-weight:500;cursor:pointer;color:#161618;white-space:nowrap}
-  .chip i{width:28px;height:28px;border-radius:50%;background:rgba(255,255,255,.78);display:grid;place-items:center;font-style:normal;font-size:.75rem;font-weight:700}
+  .chips{display:flex;gap:6px;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding:2px}
+  .chip{flex:none;border:0;border-radius:999px;padding:6px 12px;font-size:.8125rem;font-weight:500;cursor:pointer;color:#161618;white-space:nowrap}
   .chip[aria-pressed="true"]{box-shadow:0 0 0 2px var(--ink)}
   .c1{background:linear-gradient(90deg,#ffd9c2,#ffa877)} .c2{background:linear-gradient(90deg,#ffe6b8,#ffcf73)}
   .c3{background:linear-gradient(90deg,#f6dcff,#e0a8f5)} .c4{background:linear-gradient(90deg,#d9f6e4,#9fe3b9)}
@@ -161,7 +160,6 @@
     .stage{width:100%;height:180px}
     .seg button span{display:none}
     .chips{flex-wrap:nowrap;overflow-x:auto;margin:0 -16px;padding:2px 16px 6px;scrollbar-width:none}
-    .chip{flex:none}
     .go{position:fixed;left:16px;right:16px;bottom:16px;width:auto;z-index:7}
   }
   @media (prefers-reduced-motion: reduce){
@@ -296,12 +294,12 @@ const SAME_CLASS = { '3840×2160':{v:'1080×1920',s:'1080×1080'}, '1920×1080':
                      '1080×1080':{h:'1920×1080',v:'1080×1920'}, '720×720':{h:'1280×720',v:'720×1280'} };
 // MyBrake's own presets. Facebook: H.264 8 Mbps, max 30 fps, web-optimised MP4, well under the 4 GB limit.
 const PRESETS = [
-  {id:'fast',   label:'Fast 1080p',      icon:'★', cls:'c1',  size:'1920×1080', codec:'H.264', rf:22, ab:160},
-  {id:'fbfeed', label:'FB Ads · 4:5',    icon:'f', cls:'cfb', o:'v', size:'1080×1350', codec:'H.264', vb:8000, ab:128, fps:'30', fmt:'MP4'},
-  {id:'fbreel', label:'FB Ads · 9:16',   icon:'f', cls:'cfb', o:'v', size:'1080×1920', codec:'H.264', vb:8000, ab:128, fps:'30', fmt:'MP4'},
-  {id:'fbsq',   label:'FB Ads · Square', icon:'f', cls:'cfb', o:'s', size:'1080×1080', codec:'H.264', vb:8000, ab:128, fps:'30', fmt:'MP4'},
-  {id:'yt',     label:'YouTube 4K',      icon:'▶', cls:'c2',  size:'3840×2160', codec:'H.265', rf:20, ab:256},
-  {id:'small',  label:'Smallest file',   icon:'↓', cls:'c4',  size:'1280×720',  codec:'H.265', rf:28, ab:96},
+  {id:'fast',   label:'Fast 1080p',      cls:'c1',  size:'1920×1080', codec:'H.264', rf:22, ab:160},
+  {id:'fbfeed', label:'FB 4:5',    cls:'cfb', o:'v', size:'1080×1350', codec:'H.264', vb:8000, ab:128, fps:'30', fmt:'MP4'},
+  {id:'fbreel', label:'FB 9:16',   cls:'cfb', o:'v', size:'1080×1920', codec:'H.264', vb:8000, ab:128, fps:'30', fmt:'MP4'},
+  {id:'fbsq',   label:'FB Square', cls:'cfb', o:'s', size:'1080×1080', codec:'H.264', vb:8000, ab:128, fps:'30', fmt:'MP4'},
+  {id:'yt',     label:'YouTube 4K',      cls:'c2',  size:'3840×2160', codec:'H.265', rf:20, ab:256},
+  {id:'small',  label:'Smallest file',   cls:'c4',  size:'1280×720',  codec:'H.265', rf:28, ab:96},
 ];
 
 /* ---------- state ---------- */
@@ -403,11 +401,11 @@ function renderFrame(){
 }
 
 function renderChips(){
-  const own = PRESETS.map(p => `<button class="chip press ${p.cls}" data-p="${p.id}" aria-pressed="${st.preset===p.id}"><i>${p.icon}</i>${p.label}</button>`);
-  const mine = userPresets.custom.map(p => `<button class="chip press c3" data-hb="${encodeURIComponent(p.name)}" data-custom="1" aria-pressed="${!!st.hb && st.hb.name===p.name}"><i>✦</i>${escapeHtml(p.name)}</button>`);
+  const own = PRESETS.map(p => `<button class="chip press ${p.cls}" data-p="${p.id}" aria-pressed="${st.preset===p.id}">${p.label}</button>`);
+  const mine = userPresets.custom.map(p => `<button class="chip press c3" data-hb="${encodeURIComponent(p.name)}" data-custom="1" aria-pressed="${!!st.hb && st.hb.name===p.name}">${escapeHtml(p.name)}</button>`);
   const otherHb = st.hb && !st.hb.custom;
   $('chips').innerHTML = own.concat(mine).join('') +
-    `<button class="chip press cmore" id="moreBtn" aria-expanded="${$('more').classList.contains('open')}" aria-pressed="${otherHb}"><i>⋯</i>${otherHb ? escapeHtml(st.hb.name) : 'More'}</button>`;
+    `<button class="chip press cmore" id="moreBtn" aria-expanded="${$('more').classList.contains('open')}" aria-pressed="${otherHb}">${otherHb ? escapeHtml(st.hb.name) : 'More'}</button>`;
 }
 
 function renderSummary(){
