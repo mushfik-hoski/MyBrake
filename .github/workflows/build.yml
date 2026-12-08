@@ -2,11 +2,11 @@ name: Build MyBrake
 
 on:
   push:
-    branches: [main, mybrake-app]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write  # to publish the release the app's Update button downloads
 
 jobs:
   windows:
@@ -44,8 +44,24 @@ jobs:
         working-directory: src-tauri
         run: cargo test
 
+      - name: Set version (1.0.<build number>)
+        shell: pwsh
+        run: |
+          $v = "1.0.${{ github.run_number }}"
+          (Get-Content src-tauri/tauri.conf.json -Raw) -replace '"version": "[^"]*"', "`"version`": `"$v`"" | Set-Content src-tauri/tauri.conf.json -Encoding utf8NoBOM
+          "VERSION=$v" >> $env:GITHUB_ENV
+
       - name: Build installer
         run: npx --yes @tauri-apps/cli@2 build
+
+      - name: Publish release (the app's Update button finds it here)
+        if: github.ref == 'refs/heads/main'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $exe = (Get-ChildItem src-tauri/target/release/bundle/nsis/*-setup.exe | Select-Object -First 1).FullName
+          gh release create "v$env:VERSION" $exe --repo "${{ github.repository }}" --target "${{ github.sha }}" --title "MyBrake $env:VERSION" --notes "Download the setup file below and run it."
 
       - uses: actions/upload-artifact@v4
         with:

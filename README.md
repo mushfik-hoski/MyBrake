@@ -9,7 +9,8 @@ A small Windows video converter with its own design, built on HandBrakeCLI 1.11.
 
 ## Get a new installer
 
-Every change pushed to `main` builds a new installer automatically.
+Every change pushed to `main` builds a new installer and publishes it as a release (1.0.<build number>).
+The app checks for it when it opens and shows an **Update** button.
 Open the **Actions** tab, click the newest green run, and download **MyBrake-Setup** under Artifacts.
 You can also start a build by hand: Actions > Build MyBrake > Run workflow.
 

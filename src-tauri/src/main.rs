@@ -198,11 +198,69 @@ fn exists(path: String) -> bool {
     Path::new(&path).exists()
 }
 
+const RELEASES_API: &str = "https://api.github.com/repos/mushfik-hoski/MyBrake/releases/latest";
+const RELEASES_DL: &str = "https://github.com/mushfik-hoski/MyBrake/releases/download/";
+
+fn curl(args: &[&str]) -> Result<Vec<u8>, String> {
+    // curl.exe ships with Windows 10 1803+ and 11, so no HTTP library is needed
+    let out = Command::new("curl.exe")
+        .args(["-fsSL", "--max-time", "600"])
+        .args(args)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .creation_flags(NO_WINDOW)
+        .output()
+        .map_err(|e| e.to_string())?;
+    if out.status.success() { Ok(out.stdout) } else { Err("Could not reach GitHub".into()) }
+}
+
+fn version_parts(v: &str) -> Vec<u64> {
+    v.trim_start_matches('v').split('.').map(|p| p.parse().unwrap_or(0)).collect()
+}
+
+/// Returns {version, url} when GitHub has a newer installer than this app, otherwise null.
+#[tauri::command]
+async fn check_update(app: AppHandle) -> Result<Value, String> {
+    let current = app.package_info().version.to_string();
+    tauri::async_runtime::spawn_blocking(move || {
+        let r: Value = serde_json::from_slice(&curl(&[RELEASES_API])?).map_err(|e| e.to_string())?;
+        let tag = r["tag_name"].as_str().unwrap_or("");
+        if version_parts(tag) <= version_parts(&current) {
+            return Ok(Value::Null);
+        }
+        let url = r["assets"].as_array().into_iter().flatten()
+            .filter_map(|a| a["browser_download_url"].as_str())
+            .find(|u| u.ends_with("-setup.exe"));
+        Ok(match url {
+            Some(u) => json!({ "version": tag.trim_start_matches('v'), "url": u }),
+            None => Value::Null,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Downloads the new installer from this app's own GitHub releases, starts it, and closes MyBrake.
+#[tauri::command]
+async fn install_update(app: AppHandle, url: String) -> Result<(), String> {
+    if !url.starts_with(RELEASES_DL) || !url.ends_with("-setup.exe") || url.contains("..") {
+        return Err("Unexpected update address".into());
+    }
+    let file = std::env::temp_dir().join("MyBrake-update-setup.exe");
+    let f = file.clone();
+    tauri::async_runtime::spawn_blocking(move || curl(&["-o", &f.to_string_lossy(), &url]))
+        .await
+        .map_err(|e| e.to_string())??;
+    Command::new(&file).spawn().map_err(|e| format!("Could not start the installer: {e}"))?;
+    app.exit(0);
+    Ok(())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Running::default())
-        .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists])
+        .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update])
         .build(tauri::generate_context!())
         .expect("failed to start MyBrake")
         .run(|app, e| {
@@ -224,5 +282,7 @@ mod tests {
         assert_eq!(parse_rotate("270:1"), (270, 1));
         assert_eq!(parse_rotate("angle=90:hflip=0"), (90, 0));
         assert_eq!(parse_rotate(""), (0, 0));
+        assert!(version_parts("v1.0.10") > version_parts("1.0.9"));
+        assert!(version_parts("v1.0.2") <= version_parts("1.0.2"));
     }
 }
