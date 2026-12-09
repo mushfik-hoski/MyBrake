@@ -36,7 +36,9 @@
     ],
     "resources": {
       "bin/HandBrakeCLI.exe": "HandBrakeCLI.exe",
-      "bin/COPYING": "HandBrakeCLI-LICENSE.txt"
+      "bin/COPYING": "HandBrakeCLI-LICENSE.txt",
+      "bin/ffmpeg.exe": "ffmpeg.exe",
+      "bin/FFMPEG-LICENSE": "ffmpeg-LICENSE.txt"
     },
     "windows": {
       "nsis": {

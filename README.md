@@ -15,3 +15,9 @@ Open the **Actions** tab, click the newest green run, and download **MyBrake-Set
 You can also start a build by hand: Actions > Build MyBrake > Run workflow.
 
 Your HandBrake presets (`%AppData%\HandBrake\presets.json`) are only read, never changed.
+
+## Extract frames
+
+"Extract frames" saves pictures from a video (one frame, one every few seconds, or every frame) as PNG or JPG.
+This uses ffmpeg 9.1 (essentials build by gyan.dev, GPL), bundled in the installer with its license file.
+ffmpeg source: https://ffmpeg.org/download.html and https://github.com/GyanD/codexffmpeg

@@ -47,6 +47,14 @@
   .upd{border:0;border-radius:999px;padding:8px 16px;font-weight:600;font-size:.875rem;color:#fff;cursor:pointer;
     background:linear-gradient(180deg,var(--accent-2),var(--accent));box-shadow:0 6px 16px -8px rgba(10,108,255,.8)}
   .upd[hidden]{display:none}
+  .links{display:flex;gap:18px}
+  dialog{width:min(420px,92vw);border:1px solid var(--line);border-radius:22px;background:var(--card);color:var(--ink);padding:22px;box-shadow:var(--shadow)}
+  dialog::backdrop{background:rgba(0,0,0,.4)}
+  dialog h2{margin:0 0 16px;font-size:1.0625rem;font-weight:600;letter-spacing:-.01em}
+  dialog .field{margin-top:16px}
+  .fxInfo{margin:14px 0 0;color:var(--muted);font-size:.875rem;min-height:1.3em}
+  .fxBtns{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-top:18px}
+  .fxBtns .go{width:auto;padding:12px 28px;font-size:1rem}
   .round{width:36px;height:36px;border-radius:50%;border:0;background:var(--fill);display:grid;place-items:center;cursor:pointer;color:var(--muted)}
 
   .press{transition:transform 120ms ease-out,background-color 150ms,box-shadow 150ms}
@@ -195,7 +203,7 @@
   <div class="body">
     <main class="col">
       <section class="card" aria-label="Source">
-        <div class="head"><span>Source</span><button class="lnk" id="open">Add files…</button></div>
+        <div class="head"><span>Source</span><span class="links"><button class="lnk" id="openFx">Extract frames</button><button class="lnk" id="open">Add files…</button></span></div>
         <div class="src">
           <div class="stage" id="stage">
             <div class="media" id="media"></div>
@@ -274,6 +282,20 @@
       </div>
     </aside>
   </div>
+  <dialog id="fx" aria-labelledby="fxT">
+    <h2 id="fxT">Extract frames</h2>
+    <div class="seg2" id="fxMode" role="group" aria-label="How many pictures">
+      <button data-m="one">One frame</button><button data-m="many">Many frames</button><button data-m="every">Every frame</button>
+    </div>
+    <div class="field" id="fxOne"><label for="fxAt">Moment <b id="fxAtVal"></b></label><input type="range" id="fxAt" min="0" step="0.1" value="0"></div>
+    <div class="field" id="fxMany"><label for="fxStep">One picture every</label>
+      <select id="fxStep"><option value="1">1 second</option><option value="2">2 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option></select></div>
+    <div class="field"><label>Picture type</label>
+      <div class="seg2" id="fxFmt" role="group" aria-label="Picture type"><button data-f="png">PNG</button><button data-f="jpg">JPG</button></div></div>
+    <p class="fxInfo" id="fxInfo"></p>
+    <p class="fxInfo" id="fxMsg" aria-live="polite"></p>
+    <div class="fxBtns"><button class="lnk" id="fxClose">Close</button><button class="go" id="fxGo">Extract</button></div>
+  </dialog>
   <div class="sr" aria-live="polite" id="live"></div>
 </div>
 
@@ -570,6 +592,42 @@ $('go').onclick = async () => {
   render();
 };
 
+/* ---------- extract frames (one / many / every), saved by ffmpeg in the app ---------- */
+const fx = { mode:'one', fmt:'png', at:0 };
+const fxCount = (info, mode, step) => mode === 'one' ? 1 : mode === 'many' ? Math.floor(info.dur / step) + 1 : Math.round(info.dur * info.fps);
+function fxRender(){
+  const it = curItem(); if (!it) return;
+  document.querySelectorAll('#fxMode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === fx.mode));
+  document.querySelectorAll('#fxFmt button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === fx.fmt));
+  $('fxOne').hidden = fx.mode !== 'one'; $('fxMany').hidden = fx.mode !== 'many';
+  $('fxAtVal').textContent = fmtDur(fx.at);
+  const n = fxCount(it.info, fx.mode, Number($('fxStep').value));
+  $('fxInfo').textContent = fx.mode === 'one' ? 'One picture, saved next to the video.'
+    : `About ${n.toLocaleString()} pictures, saved in a new folder next to the video.` + (n > 2000 ? ' That is a lot: it can take a while and fill the disk.' : '');
+  const v = $('media').querySelector('video'); if (v && fx.mode === 'one') { try { v.currentTime = fx.at; } catch {} } // preview the moment when the video can play
+}
+$('openFx').onclick = () => {
+  const it = curItem(); if (!it) return showErr('Add a video first.');
+  $('fxAt').max = Math.max(0, it.info.dur - 0.1); fx.at = Math.min(fx.at, Number($('fxAt').max)); $('fxAt').value = fx.at;
+  $('fxMsg').textContent = ''; $('fx').showModal(); fxRender();
+};
+$('fxClose').onclick = () => $('fx').close();
+$('fxMode').onclick = e => { const b = e.target.closest('button'); if (b) { fx.mode = b.dataset.m; fxRender(); } };
+$('fxFmt').onclick = e => { const b = e.target.closest('button'); if (b) { fx.fmt = b.dataset.f; fxRender(); } };
+$('fxAt').oninput = e => { fx.at = Number(e.target.value); fxRender(); };
+$('fxStep').onchange = fxRender;
+$('fxGo').onclick = async () => {
+  const it = curItem(), go = $('fxGo'), msg = $('fxMsg');
+  if (!api) { msg.textContent = 'This works in the Windows app.'; return; }
+  go.disabled = true; go.textContent = 'Working…'; msg.textContent = '';
+  try {
+    const r = await api.invoke('extract_frames', { input: it.path, mode: fx.mode, at: fx.at, step: Number($('fxStep').value), format: fx.fmt, outDir: st.outDir || dirName(it.path) });
+    msg.innerHTML = `Saved ${r.count} ${r.count === 1 ? 'picture' : 'pictures'}. <button class="lnk" id="fxShow">Show in folder</button>`;
+    $('fxShow').onclick = () => api.invoke('reveal', { path: r.path });
+  } catch (e) { msg.textContent = String(e); }
+  go.disabled = false; go.textContent = 'Extract';
+};
+
 /* theme: follows Windows until you pick one */
 const SUN = '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>';
 const MOON = '<path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>';
@@ -642,6 +700,8 @@ render();
   console.assert(a2.includes('--rotate=angle=90:hflip=0') && a2.includes('--crop 284:284:0:0'), 'rotated crop', a2);
   const a3 = frameArgs({w:1920,h:1080}, { ...s, size:'1920×1080', fv:true }).join(' ');
   console.assert(a3.includes('--rotate=angle=180:hflip=1') && a3.includes('--crop 0:0:0:0'), 'flip v', a3);
+  const info = { dur:60, fps:30 };
+  console.assert(fxCount(info,'one',1) === 1 && fxCount(info,'many',5) === 13 && fxCount(info,'every',1) === 1800, 'frame counts');
 })();
 window.MyBrake = { buildArgs, frameArgs, st };
 </script>

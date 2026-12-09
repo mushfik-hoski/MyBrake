@@ -198,6 +198,64 @@ fn exists(path: String) -> bool {
     Path::new(&path).exists()
 }
 
+/// First name that is not taken: `base.ext`, `base (2).ext`, ... (never overwrites anything)
+fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    (1..)
+        .map(|n| dir.join(if n == 1 { format!("{stem}{ext}") } else { format!("{stem} ({n}){ext}") }))
+        .find(|p| !p.exists())
+        .unwrap()
+}
+
+/// Saves pictures from a video with ffmpeg. mode: "one" (at `at` seconds), "many" (every `step` seconds) or "every".
+/// Returns {path, count}: the picture, or the new folder that holds them.
+#[tauri::command]
+async fn extract_frames(app: AppHandle, input: String, mode: String, at: f64, step: f64, format: String, out_dir: String) -> Result<Value, String> {
+    let ffmpeg = app.path().resource_dir().map_err(|e| e.to_string())?.join("ffmpeg.exe");
+    if !ffmpeg.exists() { return Err("ffmpeg is missing. Please reinstall MyBrake.".into()) }
+    let ext = match format.as_str() { "png" => ".png", "jpg" => ".jpg", _ => return Err("Unknown picture format".into()) };
+    if !(at >= 0.0 && at.is_finite()) || !(step > 0.0 && step.is_finite()) { return Err("Bad time".into()) }
+    tauri::async_runtime::spawn_blocking(move || {
+        let dir = PathBuf::from(&out_dir);
+        let stem = Path::new(&input).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "video".into());
+        let mut cmd = Command::new(ffmpeg);
+        cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]);
+        let target;
+        match mode.as_str() {
+            "one" => {
+                target = free_name(&dir, &format!("{stem}_frame_{}s", at.round() as u64), ext);
+                cmd.args(["-ss", &at.to_string(), "-i", &input, "-frames:v", "1", "-an"]);
+                if ext == ".jpg" { cmd.args(["-q:v", "2"]); }
+                cmd.arg(&target);
+            }
+            "many" | "every" => {
+                target = free_name(&dir, &format!("{stem}_frames"), "");
+                std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+                cmd.args(["-i", &input, "-an", "-fps_mode", if mode == "every" { "0" } else { "vfr" }]);
+                if mode == "many" { cmd.args(["-vf", &format!("fps=1/{step}")]); }
+                if ext == ".jpg" { cmd.args(["-q:v", "2"]); }
+                cmd.arg(target.join(format!("frame_%05d{ext}")));
+            }
+            _ => return Err("Unknown mode".into()),
+        }
+        let out = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).creation_flags(NO_WINDOW).output().map_err(|e| e.to_string())?;
+        let count = if target.is_dir() { std::fs::read_dir(&target).map(|d| d.count()).unwrap_or(0) } else { target.exists() as usize };
+        if !out.status.success() || count == 0 {
+            if target.is_dir() && count == 0 { let _ = std::fs::remove_dir(&target); } // only the empty folder made for this job
+            let msg = String::from_utf8_lossy(&out.stderr);
+            return Err(msg.lines().last().filter(|l| !l.is_empty()).unwrap_or("No pictures were made (is the time past the end?)").to_string());
+        }
+        Ok(json!({ "path": target, "count": count }))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Opens Explorer with the file or folder selected.
+#[tauri::command]
+fn reveal(path: String) {
+    let _ = Command::new("explorer.exe").arg(format!("/select,{path}")).spawn();
+}
+
 const RELEASES_LATEST: &str = "https://github.com/mushfik-hoski/MyBrake/releases/latest";
 const RELEASES_DL: &str = "https://github.com/mushfik-hoski/MyBrake/releases/download/";
 
@@ -258,7 +316,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Running::default())
-        .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update])
+        .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update, extract_frames, reveal])
         .build(tauri::generate_context!())
         .expect("failed to start MyBrake")
         .run(|app, e| {
