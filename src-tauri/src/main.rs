@@ -206,14 +206,37 @@ fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
         .unwrap()
 }
 
-/// Saves pictures from a video with ffmpeg. mode: "one" (at `at` seconds), "many" (every `step` seconds) or "every".
+fn ffmpeg_exe(app: &AppHandle) -> Result<PathBuf, String> {
+    let p = app.path().resource_dir().map_err(|e| e.to_string())?.join("ffmpeg.exe");
+    if p.exists() { Ok(p) } else { Err("ffmpeg is missing. Please reinstall MyBrake.".into()) }
+}
+
+/// A small picture of the video at `at` seconds, for the preview when the video can't play in the window
+/// (for example iPhone HEVC). Returns the temp file's path.
+#[tauri::command]
+async fn preview_frame(app: AppHandle, input: String, at: f64) -> Result<String, String> {
+    let ffmpeg = ffmpeg_exe(&app)?;
+    if !(at >= 0.0 && at.is_finite()) { return Err("Bad time".into()) }
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = std::env::temp_dir().join("mybrake-preview.jpg");
+        let ok = Command::new(ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-ss", &at.to_string(), "-i", &input,
+                   "-frames:v", "1", "-an", "-vf", "scale='min(960,iw)':-2", "-q:v", "4"])
+            .arg(&out).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW)
+            .status().map(|s| s.success()).unwrap_or(false);
+        if ok && out.exists() { Ok(out.to_string_lossy().into_owned()) } else { Err("No preview".into()) }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Saves pictures from a video with ffmpeg. mode: "one" (the frame at `at` seconds) or "every".
 /// Returns {path, count}: the picture, or the new folder that holds them.
 #[tauri::command]
-async fn extract_frames(app: AppHandle, input: String, mode: String, at: f64, step: f64, format: String, out_dir: String) -> Result<Value, String> {
-    let ffmpeg = app.path().resource_dir().map_err(|e| e.to_string())?.join("ffmpeg.exe");
-    if !ffmpeg.exists() { return Err("ffmpeg is missing. Please reinstall MyBrake.".into()) }
+async fn extract_frames(app: AppHandle, input: String, mode: String, at: f64, format: String, out_dir: String) -> Result<Value, String> {
+    let ffmpeg = ffmpeg_exe(&app)?;
     let ext = match format.as_str() { "png" => ".png", "jpg" => ".jpg", _ => return Err("Unknown picture format".into()) };
-    if !(at >= 0.0 && at.is_finite()) || !(step > 0.0 && step.is_finite()) { return Err("Bad time".into()) }
+    if !(at >= 0.0 && at.is_finite()) { return Err("Bad time".into()) }
     tauri::async_runtime::spawn_blocking(move || {
         let dir = PathBuf::from(&out_dir);
         let stem = Path::new(&input).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "video".into());
@@ -222,16 +245,15 @@ async fn extract_frames(app: AppHandle, input: String, mode: String, at: f64, st
         let target;
         match mode.as_str() {
             "one" => {
-                target = free_name(&dir, &format!("{stem}_frame_{}s", at.round() as u64), ext);
+                target = free_name(&dir, &format!("{stem}_frame_{at:.2}s"), ext);
                 cmd.args(["-ss", &at.to_string(), "-i", &input, "-frames:v", "1", "-an"]);
                 if ext == ".jpg" { cmd.args(["-q:v", "2"]); }
                 cmd.arg(&target);
             }
-            "many" | "every" => {
+            "every" => {
                 target = free_name(&dir, &format!("{stem}_frames"), "");
                 std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-                cmd.args(["-i", &input, "-an", "-fps_mode", if mode == "every" { "passthrough" } else { "vfr" }]);
-                if mode == "many" { cmd.args(["-vf", &format!("fps=1/{step}")]); }
+                cmd.args(["-i", &input, "-an", "-fps_mode", "passthrough"]);
                 if ext == ".jpg" { cmd.args(["-q:v", "2"]); }
                 cmd.arg(target.join(format!("frame_%05d{ext}")));
             }
@@ -316,7 +338,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(Running::default())
-        .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update, extract_frames, reveal])
+        .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update, extract_frames, preview_frame, reveal])
         .build(tauri::generate_context!())
         .expect("failed to start MyBrake")
         .run(|app, e| {

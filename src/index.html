@@ -48,7 +48,14 @@
     background:linear-gradient(180deg,var(--accent-2),var(--accent));box-shadow:0 6px 16px -8px rgba(10,108,255,.8)}
   .upd[hidden]{display:none}
   .links{display:flex;gap:18px}
-  dialog{width:min(420px,92vw);border:1px solid var(--line);border-radius:22px;background:var(--card);color:var(--ink);padding:22px;box-shadow:var(--shadow)}
+  .fxView{margin-top:14px;width:100%;max-height:45vh;aspect-ratio:16/9;background:#000;border-radius:14px;overflow:hidden;display:grid;place-items:center}
+  .fxView video,.fxView img{max-width:100%;max-height:100%;width:100%;height:100%;object-fit:contain}
+  .fxView [hidden]{display:none}
+  .fxScrub{display:flex;align-items:center;gap:10px;margin-top:12px}
+  .fxScrub input{flex:1;min-width:0}
+  .fxScrub .tool{width:38px;height:38px;flex:none;color:var(--ink)}
+  .fxTime{margin:6px 0 0;text-align:center;font-variant-numeric:tabular-nums;font-weight:600}
+  dialog{width:min(560px,94vw);border:1px solid var(--line);border-radius:22px;background:var(--card);color:var(--ink);padding:22px;box-shadow:var(--shadow)}
   dialog::backdrop{background:rgba(0,0,0,.4)}
   dialog h2{margin:0 0 16px;font-size:1.0625rem;font-weight:600;letter-spacing:-.01em}
   dialog .field{margin-top:16px}
@@ -284,12 +291,18 @@
   </div>
   <dialog id="fx" aria-labelledby="fxT">
     <h2 id="fxT">Extract frames</h2>
-    <div class="seg2" id="fxMode" role="group" aria-label="How many pictures">
-      <button data-m="one">One frame</button><button data-m="many">Many frames</button><button data-m="every">Every frame</button>
+    <div class="seg2" id="fxMode" role="group" aria-label="Which pictures">
+      <button data-m="one">This frame</button><button data-m="every">Every frame</button>
     </div>
-    <div class="field" id="fxOne"><label for="fxAt">Moment <b id="fxAtVal"></b></label><input type="range" id="fxAt" min="0" step="0.1" value="0"></div>
-    <div class="field" id="fxMany"><label for="fxStep">One picture every</label>
-      <select id="fxStep"><option value="1">1 second</option><option value="2">2 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option><option value="30">30 seconds</option><option value="60">1 minute</option></select></div>
+    <div id="fxOne">
+      <div class="fxView" id="fxView"><video id="fxVid" muted playsinline preload="auto"></video><img id="fxImg" alt="The frame at this moment" hidden></div>
+      <div class="fxScrub">
+        <button class="tool press" id="fxPrev" aria-label="Back one frame" title="Back one frame"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg></button>
+        <input type="range" id="fxAt" min="0" step="0.01" value="0" aria-label="Moment in the video">
+        <button class="tool press" id="fxNext" aria-label="Forward one frame" title="Forward one frame"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></svg></button>
+      </div>
+      <p class="fxTime" id="fxAtVal"></p>
+    </div>
     <div class="field"><label>Picture type</label>
       <div class="seg2" id="fxFmt" role="group" aria-label="Picture type"><button data-f="png">PNG</button><button data-f="jpg">JPG</button></div></div>
     <p class="fxInfo" id="fxInfo"></p>
@@ -592,37 +605,69 @@ $('go').onclick = async () => {
   render();
 };
 
-/* ---------- extract frames (one / many / every), saved by ffmpeg in the app ---------- */
-const fx = { mode:'one', fmt:'png', at:0 };
-const fxCount = (info, mode, step) => mode === 'one' ? 1 : mode === 'many' ? Math.floor(info.dur / step) + 1 : Math.round(info.dur * info.fps);
+/* ---------- extract frames: scrub to the exact frame and save it (as often as you like), or save every frame ---------- */
+const fx = { mode:'one', fmt:'png', at:0, tok:0 };
+const fxCount = (info, mode) => mode === 'one' ? 1 : Math.round(info.dur * info.fps);
+const fxStepSec = info => 1 / (info.fps > 0 ? info.fps : 30);
+const fxTime = s => `${fmtDur(Math.floor(s))}.${String(Math.floor((s % 1) * 100)).padStart(2, '0')}`;
+// A frame starts at `at`. The video element shows the frame at or before its time (aim a quarter frame in);
+// ffmpeg's -ss keeps the first frame at or after its time (aim a quarter frame early). Both then land on this exact frame.
+const fxVideoT = it => fx.at + fxStepSec(it.info) / 4;
+const fxFfmpegT = it => Math.max(0, fx.at - fxStepSec(it.info) / 4);
+let fxTimer = 0;
+function fxShowFrame(){
+  const it = curItem(), v = $('fxVid'), img = $('fxImg');
+  if (!it || fx.mode !== 'one') return;
+  if (!v.dataset.bad) { if (v.readyState > 0) v.currentTime = fxVideoT(it); return; } // the window can play it: instant
+  if (!api) return;
+  // it can't (for example iPhone HEVC): ask ffmpeg for the frame; only the newest request is shown
+  const tok = ++fx.tok; clearTimeout(fxTimer);
+  fxTimer = setTimeout(async () => {
+    try {
+      const p = await api.invoke('preview_frame', { input: it.path, at: fxFfmpegT(it) });
+      if (tok === fx.tok) { img.src = api.src(p) + '?' + Date.now(); img.hidden = false; v.hidden = true; }
+    } catch {}
+  }, 120);
+}
 function fxRender(){
   const it = curItem(); if (!it) return;
   document.querySelectorAll('#fxMode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === fx.mode));
   document.querySelectorAll('#fxFmt button').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === fx.fmt));
-  $('fxOne').hidden = fx.mode !== 'one'; $('fxMany').hidden = fx.mode !== 'many';
-  $('fxAtVal').textContent = fmtDur(fx.at);
-  const n = fxCount(it.info, fx.mode, Number($('fxStep').value));
-  $('fxInfo').textContent = fx.mode === 'one' ? 'One picture, saved next to the video.'
+  $('fxOne').hidden = fx.mode !== 'one';
+  $('fxAtVal').textContent = fxTime(fx.at);
+  const n = fxCount(it.info, fx.mode);
+  $('fxInfo').textContent = fx.mode === 'one' ? 'Saves this frame next to the video. Save as many frames as you like.'
     : `About ${n.toLocaleString()} pictures, saved in a new folder next to the video.` + (n > 2000 ? ' That is a lot: it can take a while and fill the disk.' : '');
-  const v = $('media').querySelector('video'); if (v && fx.mode === 'one') { try { v.currentTime = fx.at; } catch {} } // preview the moment when the video can play
 }
 $('openFx').onclick = () => {
   const it = curItem(); if (!it) return showErr('Add a video first.');
-  $('fxAt').max = Math.max(0, it.info.dur - 0.1); fx.at = Math.min(fx.at, Number($('fxAt').max)); $('fxAt').value = fx.at;
-  $('fxMsg').textContent = ''; $('fx').showModal(); fxRender();
+  const v = $('fxVid'), s = $('fxAt'), step = fxStepSec(it.info);
+  s.step = step; s.max = Math.max(0, it.info.dur - step); s.value = Math.min(fx.at, Number(s.max)); fx.at = Number(s.value);
+  $('fxView').style.aspectRatio = `${it.info.w} / ${it.info.h}`;
+  if (v.dataset.path !== it.path) {
+    v.dataset.path = it.path; delete v.dataset.bad; v.hidden = false; $('fxImg').hidden = true;
+    v.onloadedmetadata = () => { if (!v.videoWidth) v.dataset.bad = 1; fxShowFrame(); };
+    v.onerror = () => { v.dataset.bad = 1; fxShowFrame(); };
+    if (api) v.src = api.src(it.path);
+  }
+  $('fxMsg').textContent = ''; $('fx').showModal(); fxRender(); fxShowFrame();
 };
 $('fxClose').onclick = () => $('fx').close();
-$('fxMode').onclick = e => { const b = e.target.closest('button'); if (b) { fx.mode = b.dataset.m; fxRender(); } };
+$('fxMode').onclick = e => { const b = e.target.closest('button'); if (b) { fx.mode = b.dataset.m; fxRender(); fxShowFrame(); } };
 $('fxFmt').onclick = e => { const b = e.target.closest('button'); if (b) { fx.fmt = b.dataset.f; fxRender(); } };
-$('fxAt').oninput = e => { fx.at = Number(e.target.value); fxRender(); };
-$('fxStep').onchange = fxRender;
+$('fxAt').oninput = e => { fx.at = Number(e.target.value); fxRender(); fxShowFrame(); };
+const fxNudge = d => { // one frame back / forward
+  const s = $('fxAt'); s.value = Math.min(Math.max(0, fx.at + d * fxStepSec(curItem().info)), Number(s.max)); fx.at = Number(s.value); fxRender(); fxShowFrame();
+};
+$('fxPrev').onclick = () => fxNudge(-1);
+$('fxNext').onclick = () => fxNudge(1);
 $('fxGo').onclick = async () => {
   const it = curItem(), go = $('fxGo'), msg = $('fxMsg');
   if (!api) { msg.textContent = 'This works in the Windows app.'; return; }
   go.disabled = true; go.textContent = 'Working…'; msg.textContent = '';
   try {
-    const r = await api.invoke('extract_frames', { input: it.path, mode: fx.mode, at: fx.at, step: Number($('fxStep').value), format: fx.fmt, outDir: st.outDir || dirName(it.path) });
-    msg.innerHTML = `Saved ${r.count} ${r.count === 1 ? 'picture' : 'pictures'}. <button class="lnk" id="fxShow">Show in folder</button>`;
+    const r = await api.invoke('extract_frames', { input: it.path, mode: fx.mode, at: fxFfmpegT(it), format: fx.fmt, outDir: st.outDir || dirName(it.path) });
+    msg.innerHTML = `Saved ${r.count === 1 ? '1 picture' : r.count + ' pictures'}. <button class="lnk" id="fxShow">Show in folder</button>`;
     $('fxShow').onclick = () => api.invoke('reveal', { path: r.path });
   } catch (e) { msg.textContent = String(e); }
   go.disabled = false; go.textContent = 'Extract';
@@ -701,7 +746,7 @@ render();
   const a3 = frameArgs({w:1920,h:1080}, { ...s, size:'1920×1080', fv:true }).join(' ');
   console.assert(a3.includes('--rotate=angle=180:hflip=1') && a3.includes('--crop 0:0:0:0'), 'flip v', a3);
   const info = { dur:60, fps:30 };
-  console.assert(fxCount(info,'one',1) === 1 && fxCount(info,'many',5) === 13 && fxCount(info,'every',1) === 1800, 'frame counts');
+  console.assert(fxCount(info,'one') === 1 && fxCount(info,'every') === 1800, 'frame counts');
 })();
 window.MyBrake = { buildArgs, frameArgs, st };
 </script>

@@ -51,14 +51,14 @@ jobs:
         shell: pwsh
         run: |
           $f = (Resolve-Path src-tauri/bin/ffmpeg.exe).Path
-          New-Item -ItemType Directory -Force t/many, t/every | Out-Null
+          New-Item -ItemType Directory -Force t/every | Out-Null
           & $f -hide_banner -loglevel error -f lavfi -i "testsrc=size=320x240:rate=10:duration=5" -pix_fmt yuv420p t/in.mp4
           & $f -hide_banner -loglevel error -nostdin -ss 2 -i t/in.mp4 -frames:v 1 -an t/one.png
-          & $f -hide_banner -loglevel error -nostdin -i t/in.mp4 -an -fps_mode vfr -vf fps=1/2 -q:v 2 t/many/frame_%05d.jpg
-          & $f -hide_banner -loglevel error -nostdin -i t/in.mp4 -an -fps_mode passthrought/every/frame_%05d.png
-          $one = Test-Path t/one.png; $many = (Get-ChildItem t/many).Count; $every = (Get-ChildItem t/every).Count
-          "one=$one many=$many every=$every"
-          if (-not $one -or $many -ne 3 -or $every -ne 50) { throw "picture extraction gave the wrong result" }
+          & $f -hide_banner -loglevel error -nostdin -i t/in.mp4 -an -fps_mode passthrough t/every/frame_%05d.png
+          & $f -hide_banner -loglevel error -nostdin -y -ss 2 -i t/in.mp4 -frames:v 1 -an -vf "scale='min(960,iw)':-2" -q:v 4 t/preview.jpg
+          $one = Test-Path t/one.png; $prev = Test-Path t/preview.jpg; $every = (Get-ChildItem t/every).Count
+          "one=$one preview=$prev every=$every"
+          if (-not $one -or -not $prev -or $every -ne 50) { throw "picture extraction gave the wrong result" }
 
       - name: Make app icons
         run: npx --yes @tauri-apps/cli@2 icon app-icon.svg -o src-tauri/icons
