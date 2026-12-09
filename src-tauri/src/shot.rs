@@ -12,6 +12,43 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
+use std::ffi::c_void;
+use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+use windows_sys::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS};
+use windows_sys::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, GWL_EXSTYLE, WS_EX_TOOLWINDOW};
+
+unsafe extern "system" fn each_window(hwnd: HWND, lp: LPARAM) -> BOOL {
+    let out = &mut *(lp as *mut Vec<[i32; 4]>);
+    if IsWindowVisible(hwnd) == 0 || IsIconic(hwnd) != 0 {
+        return 1;
+    }
+    if (GetWindowLongW(hwnd, GWL_EXSTYLE) as u32) & WS_EX_TOOLWINDOW != 0 {
+        return 1;
+    }
+    let mut cloaked: u32 = 0; // windows hidden by Windows itself (other virtual desktops, UWP shells)
+    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast::<c_void>(), 4);
+    if cloaked != 0 {
+        return 1;
+    }
+    let mut r: RECT = std::mem::zeroed();
+    let ok = DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, (&mut r as *mut RECT).cast::<c_void>(), std::mem::size_of::<RECT>() as u32) == 0
+        || GetWindowRect(hwnd, &mut r) != 0;
+    let (w, h) = (r.right - r.left, r.bottom - r.top);
+    if ok && w >= 40 && h >= 40 {
+        out.push([r.left, r.top, w, h]);
+    }
+    1
+}
+
+/// Visible top-level windows as [x, y, w, h] in screen pixels, front to back (for "click a window to capture it").
+pub fn window_rects() -> Vec<[i32; 4]> {
+    let mut v: Vec<[i32; 4]> = Vec::new();
+    unsafe {
+        EnumWindows(Some(each_window), &mut v as *mut Vec<[i32; 4]> as LPARAM);
+    }
+    v
+}
+
 pub struct Capture {
     pub x: i32,
     pub y: i32,

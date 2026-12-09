@@ -441,16 +441,10 @@ fn tool_cancel(state: State<Tool>) {
 
 /* ---------------- Screenshot shortcut ---------------- */
 
-fn start_shot(app: &AppHandle) -> Result<(), String> {
-    if let Some(w) = app.get_webview_window("shot") {
-        let _ = w.set_focus();
-        return Ok(());
-    }
-    let cap = shot::capture_screen()?;
-    let file = std::env::temp_dir().join("mybrake-shot.bmp");
-    shot::write_bmp(&file, &cap)?;
-    *app.state::<ShotInfo>().0.lock().unwrap() = Some(json!({ "path": file, "x": cap.x, "y": cap.y, "w": cap.w, "h": cap.h }));
-    let win = WebviewWindowBuilder::new(app, "shot", WebviewUrl::App("shot.html".into()))
+/// The shot window is built once at start and kept hidden, so Ctrl+Shift+S can freeze the screen
+/// at once instead of waiting for a new window to open.
+fn build_shot_window(app: &AppHandle) -> Result<(), String> {
+    WebviewWindowBuilder::new(app, "shot", WebviewUrl::App("shot.html".into()))
         .title("MyBrake screenshot")
         .decorations(false)
         .always_on_top(true)
@@ -459,10 +453,29 @@ fn start_shot(app: &AppHandle) -> Result<(), String> {
         .shadow(false)
         .visible(false)
         .build()
-        .map_err(|e| e.to_string())?;
-    let _ = win.set_position(PhysicalPosition::new(cap.x, cap.y));
-    let _ = win.set_size(PhysicalSize::new(cap.w as u32, cap.h as u32));
-    // stays hidden until the page has the frozen picture ready (shot_show), so there is no black flash
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+fn start_shot(app: &AppHandle) -> Result<(), String> {
+    let win = match app.get_webview_window("shot") {
+        Some(w) => w,
+        None => {
+            build_shot_window(app)?;
+            app.get_webview_window("shot").ok_or("Could not open the screenshot window")?
+        }
+    };
+    if win.is_visible().unwrap_or(false) {
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    let windows = shot::window_rects(); // before our own window can appear
+    let cap = shot::capture_screen()?;
+    let file = std::env::temp_dir().join("mybrake-shot.bmp");
+    shot::write_bmp(&file, &cap)?;
+    let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
+    *app.state::<ShotInfo>().0.lock().unwrap() = Some(json!({ "id": id, "x": cap.x, "y": cap.y, "w": cap.w, "h": cap.h, "windows": windows }));
+    let _ = win.emit("shot-begin", ()); // the page loads the picture, then asks to be shown (shot_show)
     Ok(())
 }
 
@@ -472,8 +485,15 @@ fn shot_bytes() -> Result<tauri::ipc::Response, String> {
 }
 
 #[tauri::command]
-fn shot_show(app: AppHandle) {
-    if let Some(w) = app.get_webview_window("shot") { let _ = w.show(); let _ = w.set_focus(); }
+fn shot_show(app: AppHandle, state: State<ShotInfo>) {
+    let info = state.0.lock().unwrap().clone();
+    if let (Some(w), Some(i)) = (app.get_webview_window("shot"), info) {
+        let n = |k: &str| i[k].as_i64().unwrap_or(0) as i32;
+        let _ = w.set_position(PhysicalPosition::new(n("x"), n("y")));
+        let _ = w.set_size(PhysicalSize::new(n("w").max(1) as u32, n("h").max(1) as u32));
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
 }
 
 /// Starts a screenshot (the shortcut does the same). Done off the UI thread so the window can be built.
@@ -488,8 +508,9 @@ fn shot_info(state: State<ShotInfo>) -> Value {
 }
 
 #[tauri::command]
-fn shot_close(app: AppHandle) {
-    if let Some(w) = app.get_webview_window("shot") { let _ = w.close(); }
+fn shot_close(app: AppHandle, state: State<ShotInfo>) {
+    if let Some(w) = app.get_webview_window("shot") { let _ = w.hide(); }
+    *state.0.lock().unwrap() = None;
     let _ = std::fs::remove_file(std::env::temp_dir().join("mybrake-shot.bmp"));
 }
 
@@ -659,6 +680,7 @@ fn main() {
             })()
             .is_ok();
             HAS_TRAY.store(tray_ok, Ordering::SeqCst); // without a tray, closing the window always quits
+            let _ = build_shot_window(app.handle());
             if hidden_start && tray_ok {
                 if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); }
             }
@@ -666,9 +688,13 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && KEEP_RUNNING.load(Ordering::SeqCst) {
-                    api.prevent_close();
-                    let _ = window.hide();
+                if window.label() == "main" {
+                    if KEEP_RUNNING.load(Ordering::SeqCst) {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    } else {
+                        window.app_handle().exit(0); // the hidden screenshot window must not keep the app alive
+                    }
                 }
             }
         })
