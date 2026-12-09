@@ -128,8 +128,8 @@ $('dim').onpointerup = e => {
   if (w < 6 || h < 6) { $('sel').style.display = 'none'; $('dim').style.background = ''; return; }
   crop(l, t, w, h);
 };
-$('whole').onclick = () => { crop(0, 0, innerWidth, innerHeight); $('ed').style.visibility = 'hidden'; $('sel').style.display = 'none'; $('save').onclick(); };
-function crop(l, t, w, h) {
+$('whole').onclick = () => { crop(0, 0, innerWidth, innerHeight, true); $('ed').style.visibility = 'hidden'; $('sel').style.display = 'none'; $('save').onclick(); };
+function crop(l, t, w, h, quiet) {
   const sx = Math.round(l * kx()), sy = Math.round(t * ky()), sw = Math.max(1, Math.round(w * kx())), sh = Math.max(1, Math.round(h * ky()));
   base = document.createElement('canvas'); base.width = sw; base.height = sh;
   base.getContext('2d').drawImage(shotImg, sx, sy, sw, sh, 0, 0, sw, sh);   // plain copy of the real pixels
@@ -139,6 +139,7 @@ function crop(l, t, w, h) {
   $('ed').style.display = 'block';
   u = Math.max(sw, sh) / 700; if (u < 1) u = 1;
   draw();
+  if (!quiet) copyPng().then(() => { toast('Copied to the clipboard'); setTimeout(() => { $('toast').style.display = 'none'; }, 1200); }).catch(() => {});   // already on the clipboard, no need to press Copy
 }
 
 /* ---------- 2. drawing (one renderer for the screen and for the saved picture) ---------- */
