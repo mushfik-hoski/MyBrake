@@ -109,7 +109,8 @@ let sel0 = null, shotImg = null, edit = false, rect = null, cs = 1;
   const info = await inv('shot_info');
   if (!info) return close();
   shotImg = $('bg');
-  shotImg.src = T.core.convertFileSrc(info.path) + '?t=' + Date.now();
+  // bytes come through the app (not a file link), so the picture is same-origin and the canvas can be exported
+  shotImg.src = URL.createObjectURL(new Blob([await inv('shot_bytes')], { type: 'image/bmp' }));
   await shotImg.decode().catch(() => {});
   inv('shot_show');   // the window only appears once the frozen picture is ready, so the screen just freezes in place
 })();

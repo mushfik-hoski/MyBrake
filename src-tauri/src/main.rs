@@ -467,6 +467,11 @@ fn start_shot(app: &AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+fn shot_bytes() -> Result<tauri::ipc::Response, String> {
+    std::fs::read(std::env::temp_dir().join("mybrake-shot.bmp")).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn shot_show(app: AppHandle) {
     if let Some(w) = app.get_webview_window("shot") { let _ = w.show(); let _ = w.set_focus(); }
 }
@@ -668,7 +673,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update, extract_frames, preview_frame, reveal,
-            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_info, shot_close, shot_show, shot_save, shot_copy, set_background, set_autostart])
+            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_info, shot_close, shot_show, shot_bytes, shot_save, shot_copy, set_background, set_autostart])
         .build(tauri::generate_context!())
         .expect("failed to start MyBrake")
         .run(|app, e| {
