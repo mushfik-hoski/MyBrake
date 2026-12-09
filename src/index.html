@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MyBrake</title>
+<link rel="stylesheet" href="tools.css">
 <style>
   :root{
     --page:#ececec; --win:#f7f7f8; --card:#fff; --line:#e6e6e8; --fill:#f1f1f4;
@@ -201,6 +202,7 @@
     </svg>
     <h1>MyBrake</h1>
     <div class="sp"></div>
+    <button class="toolsBtn press" id="openTools">Tools</button>
     <button class="upd press" id="upd" hidden>Update</button>
     <button class="round press" id="theme" aria-label="Switch light or dark mode" title="Light / dark mode">
       <svg id="themeIc" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"></svg>
@@ -308,6 +310,10 @@
     <p class="fxInfo" id="fxInfo"></p>
     <p class="fxInfo" id="fxMsg" aria-live="polite"></p>
     <div class="fxBtns"><button class="lnk" id="fxClose">Close</button><button class="go" id="fxGo">Extract</button></div>
+  </dialog>
+  <dialog id="tools" aria-labelledby="tTitle">
+    <nav class="t-nav" id="tNav" aria-label="Tools"></nav>
+    <div class="t-main"><div class="t-head"><div><h2 id="tTitle"></h2><p id="tSub"></p></div><button class="lnk" id="tClose">Close</button></div><div class="t-body" id="tBody"></div></div>
   </dialog>
   <div class="sr" aria-live="polite" id="live"></div>
 </div>
@@ -750,5 +756,6 @@ render();
 })();
 window.MyBrake = { buildArgs, frameArgs, st };
 </script>
+<script src="tools.js"></script>
 </body>
 </html>

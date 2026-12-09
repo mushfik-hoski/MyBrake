@@ -1,17 +1,39 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod shot;
+
+use base64::Engine;
 use serde_json::{json, Value};
 use std::ffi::c_void;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use tauri::{AppHandle, Emitter, Manager, RunEvent, State};
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::TrayIconBuilder;
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const NO_WINDOW: u32 = 0x0800_0000;
+
+/// When true, closing the main window hides it to the tray so the screenshot shortcut keeps working.
+static KEEP_RUNNING: AtomicBool = AtomicBool::new(false);
+/// True once the tray icon exists, because only then is it safe to hide the window instead of quitting.
+static HAS_TRAY: AtomicBool = AtomicBool::new(false);
+
+/// The ffmpeg job started from the Tools window (convert, trim, compress, ...).
+#[derive(Default)]
+struct Tool {
+    child: Mutex<Option<Arc<Mutex<Child>>>>,
+    cancelled: AtomicBool,
+}
+
+/// The screenshot taken for the shot window: file, position and size in real pixels.
+#[derive(Default)]
+struct ShotInfo(Mutex<Option<Value>>);
 
 #[link(name = "ntdll")]
 extern "system" {
@@ -278,6 +300,261 @@ fn reveal(path: String) {
     let _ = Command::new("explorer.exe").arg(format!("/select,{path}")).spawn();
 }
 
+/* ---------------- Tools window: ffmpeg jobs ---------------- */
+
+/// "00:02:30.05" -> 150.05
+fn parse_hms(s: &str) -> Option<f64> {
+    let mut p = s.trim().split(':');
+    let (h, m, sec) = (p.next()?.parse::<f64>().ok()?, p.next()?.parse::<f64>().ok()?, p.next()?.parse::<f64>().ok()?);
+    Some(h * 3600.0 + m * 60.0 + sec)
+}
+
+/// Reads what `ffmpeg -i file` prints about a media file.
+fn parse_info(t: &str) -> Value {
+    let duration = t.find("Duration: ").and_then(|i| parse_hms(t.get(i + 10..i + 21)?)).unwrap_or(0.0);
+    let (mut v, mut a) = (None::<&str>, None::<&str>);
+    for l in t.lines() {
+        let l = l.trim();
+        if v.is_none() && l.contains("Video:") && !l.contains("attached pic") { v = Some(l); }
+        if a.is_none() && l.contains("Audio:") { a = Some(l); }
+    }
+    let codec = |l: Option<&str>, key: &str| -> String {
+        l.and_then(|l| l.split(key).nth(1))
+            .and_then(|r| r.split(|c: char| c == ' ' || c == ',' || c == '(').next())
+            .unwrap_or("")
+            .to_string()
+    };
+    let (mut w, mut h) = (0u64, 0u64);
+    if let Some(l) = v {
+        for tok in l.split(", ") {
+            let first = tok.split_whitespace().next().unwrap_or("");
+            if let Some((x, y)) = first.split_once('x') {
+                if let (Ok(x), Ok(y)) = (x.parse::<u64>(), y.parse::<u64>()) { if x > 0 && y > 0 { w = x; h = y; break; } }
+            }
+        }
+    }
+    let hdr = match v { Some(l) if l.contains("smpte2084") => "pq", Some(l) if l.contains("arib-std-b67") => "hlg", _ => "" };
+    json!({ "duration": duration, "w": w, "h": h, "vcodec": codec(v, "Video: "), "acodec": codec(a, "Audio: "),
+            "hasVideo": v.is_some(), "hasAudio": a.is_some(), "hdr": hdr })
+}
+
+/// Duration, size, codecs and HDR flag of a video, audio or picture file (read with ffmpeg).
+#[tauri::command]
+async fn ffmpeg_info(app: AppHandle, path: String) -> Result<Value, String> {
+    let ffmpeg = ffmpeg_exe(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let out = Command::new(ffmpeg)
+            .args(["-hide_banner", "-nostdin", "-i", &path])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).creation_flags(NO_WINDOW)
+            .output().map_err(|e| e.to_string())?;
+        let mut info = parse_info(&String::from_utf8_lossy(&out.stderr));
+        if !info["hasVideo"].as_bool().unwrap_or(false) && !info["hasAudio"].as_bool().unwrap_or(false) {
+            return Err("MyBrake cannot read this file".to_string());
+        }
+        info["size"] = json!(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0));
+        Ok(info)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A free output name next to the input: `<name><suffix>.<ext>`, `<name><suffix> (2).<ext>`, ... Never overwrites.
+#[tauri::command]
+fn out_path(input: String, suffix: String, ext: String) -> String {
+    let p = Path::new(&input);
+    let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
+    let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "output".into());
+    let ext = format!(".{}", ext.trim_start_matches('.'));
+    free_name(&dir, &format!("{stem}{suffix}"), &ext).to_string_lossy().into_owned()
+}
+
+/// Runs ffmpeg once per entry in `passes` (two entries = two-pass encode). `{TMP}` in an argument becomes a
+/// temp log path. Sends `tool-progress` {id, pct}. Removes the output file if the job fails or is cancelled.
+#[tauri::command]
+async fn ffmpeg_run(app: AppHandle, id: u64, passes: Vec<Vec<String>>, out: String, duration: f64) -> Result<(), String> {
+    let ffmpeg = ffmpeg_exe(&app)?;
+    if Path::new(&out).exists() { return Err("The output file already exists".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let tool = app.state::<Tool>();
+        if tool.child.lock().unwrap().is_some() { return Err("Another tool is already running".to_string()); }
+        tool.cancelled.store(false, Ordering::SeqCst);
+        let log = std::env::temp_dir().join("mybrake-pass").to_string_lossy().into_owned();
+        let n = passes.len().max(1) as f64;
+        let mut failure: Option<String> = None;
+        for (i, pass) in passes.iter().enumerate() {
+            let args: Vec<String> = pass.iter().map(|a| a.replace("{TMP}", &log)).collect();
+            let spawned = Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1", "-nostats"])
+                .args(&args)
+                .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(NO_WINDOW)
+                .spawn();
+            let mut child = match spawned { Ok(c) => c, Err(e) => { failure = Some(e.to_string()); break } };
+            let stdout = child.stdout.take().unwrap();
+            let mut stderr = child.stderr.take().unwrap();
+            let child = Arc::new(Mutex::new(child));
+            *tool.child.lock().unwrap() = Some(child.clone());
+            let err_thread = std::thread::spawn(move || { let mut s = String::new(); let _ = stderr.read_to_string(&mut s); s });
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.trim().parse::<f64>().ok()) {
+                    if duration > 0.0 {
+                        let pct = (i as f64 + (us / 1e6 / duration).clamp(0.0, 1.0)) / n * 100.0;
+                        let _ = app.emit("tool-progress", json!({ "id": id, "pct": pct }));
+                    }
+                }
+            }
+            let ok = child.lock().unwrap().wait().map(|s| s.success()).unwrap_or(false);
+            *tool.child.lock().unwrap() = None;
+            let err = err_thread.join().unwrap_or_default();
+            if !ok {
+                failure = Some(err.lines().last().filter(|l| !l.is_empty()).unwrap_or("ffmpeg stopped").to_string());
+                break;
+            }
+        }
+        // only the pass-log files this job made
+        if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
+            for e in rd.flatten() {
+                if e.file_name().to_string_lossy().starts_with("mybrake-pass") { let _ = std::fs::remove_file(e.path()); }
+            }
+        }
+        let wrote = std::fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false);
+        if tool.cancelled.load(Ordering::SeqCst) {
+            let _ = std::fs::remove_file(&out);
+            return Err("Cancelled".to_string());
+        }
+        if failure.is_some() || !wrote {
+            let _ = std::fs::remove_file(&out); // the half-written file of this job (the name was free)
+            return Err(failure.unwrap_or_else(|| "No file was made".to_string()));
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+fn tool_cancel(state: State<Tool>) {
+    if let Some(c) = state.child.lock().unwrap().as_ref() {
+        state.cancelled.store(true, Ordering::SeqCst);
+        let _ = c.lock().unwrap().kill();
+    }
+}
+
+/* ---------------- Screenshot shortcut ---------------- */
+
+fn start_shot(app: &AppHandle) -> Result<(), String> {
+    if let Some(w) = app.get_webview_window("shot") {
+        let _ = w.set_focus();
+        return Ok(());
+    }
+    let cap = shot::capture_screen()?;
+    let file = std::env::temp_dir().join("mybrake-shot.bmp");
+    shot::write_bmp(&file, &cap)?;
+    *app.state::<ShotInfo>().0.lock().unwrap() = Some(json!({ "path": file, "x": cap.x, "y": cap.y, "w": cap.w, "h": cap.h }));
+    let win = WebviewWindowBuilder::new(app, "shot", WebviewUrl::App("shot.html".into()))
+        .title("MyBrake screenshot")
+        .decorations(false)
+        .always_on_top(true)
+        .skip_taskbar(true)
+        .resizable(false)
+        .shadow(false)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    let _ = win.set_position(PhysicalPosition::new(cap.x, cap.y));
+    let _ = win.set_size(PhysicalSize::new(cap.w as u32, cap.h as u32));
+    let _ = win.show();
+    let _ = win.set_focus();
+    Ok(())
+}
+
+/// Starts a screenshot (the shortcut does the same). Done off the UI thread so the window can be built.
+#[tauri::command]
+fn shot_start(app: AppHandle) {
+    tauri::async_runtime::spawn(async move { let _ = start_shot(&app); });
+}
+
+#[tauri::command]
+fn shot_info(state: State<ShotInfo>) -> Value {
+    state.0.lock().unwrap().clone().unwrap_or(Value::Null)
+}
+
+#[tauri::command]
+fn shot_close(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("shot") { let _ = w.close(); }
+    let _ = std::fs::remove_file(std::env::temp_dir().join("mybrake-shot.bmp"));
+}
+
+fn decode(data: &str) -> Result<Vec<u8>, String> {
+    let b64 = data.rsplit(',').next().unwrap_or(data);
+    base64::engine::general_purpose::STANDARD.decode(b64.trim()).map_err(|_| "The picture data was damaged".to_string())
+}
+
+/// Saves a finished screenshot (base64 PNG or JPG) in Pictures\MyBrake and returns its path.
+#[tauri::command]
+fn shot_save(data: String, ext: String, name: String) -> Result<String, String> {
+    let ext = match ext.as_str() { "png" => ".png", "jpg" => ".jpg", _ => return Err("Unknown picture type".into()) };
+    let stem: String = name.chars().filter(|c| c.is_alphanumeric() || " -._".contains(*c)).take(60).collect();
+    let stem = if stem.trim().is_empty() { "Screenshot".to_string() } else { stem };
+    let pics = std::env::var_os("USERPROFILE").map(|u| Path::new(&u).join("Pictures")).ok_or("No Pictures folder")?;
+    let dir = pics.join("MyBrake");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let target = free_name(&dir, &stem, ext);
+    std::fs::write(&target, decode(&data)?).map_err(|e| e.to_string())?;
+    Ok(target.to_string_lossy().into_owned())
+}
+
+/// Puts a PNG (base64) on the clipboard. Used when the window's own clipboard access is refused.
+#[tauri::command]
+async fn shot_copy(data: String) -> Result<(), String> {
+    let bytes = decode(&data)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = std::env::temp_dir().join("mybrake-clip.png");
+        std::fs::write(&file, bytes).map_err(|e| e.to_string())?;
+        let script = format!(
+            "Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $i=[System.Drawing.Image]::FromFile('{}'); [System.Windows.Forms.Clipboard]::SetImage($i); $i.Dispose()",
+            file.to_string_lossy().replace('\'', "''"));
+        let ok = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-STA", "-Command", &script])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW)
+            .status().map(|s| s.success()).unwrap_or(false);
+        let _ = std::fs::remove_file(&file);
+        if ok { Ok(()) } else { Err("Could not copy to the clipboard".to_string()) }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Keep MyBrake running in the tray when its window is closed (so the screenshot shortcut still works).
+#[tauri::command]
+fn set_background(on: bool) {
+    KEEP_RUNNING.store(on && HAS_TRAY.load(Ordering::SeqCst), Ordering::SeqCst);
+}
+
+/// Start MyBrake with Windows, hidden in the tray. Only touches MyBrake's own Run entry.
+#[tauri::command]
+fn set_autostart(on: bool) -> Result<(), String> {
+    const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let mut cmd = Command::new("reg.exe");
+    if on {
+        cmd.args(["add", KEY, "/v", "MyBrake", "/t", "REG_SZ", "/d", &format!("\"{}\" --tray", exe.display()), "/f"]);
+    } else {
+        cmd.args(["delete", KEY, "/v", "MyBrake", "/f"]);
+    }
+    let ok = cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW)
+        .status().map(|s| s.success()).unwrap_or(false);
+    // deleting an entry that is not there fails, and that is fine
+    if ok || !on { Ok(()) } else { Err("Could not change Windows startup".into()) }
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.show();
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
 const RELEASES_LATEST: &str = "https://github.com/mushfik-hoski/MyBrake/releases/latest";
 const RELEASES_DL: &str = "https://github.com/mushfik-hoski/MyBrake/releases/download/";
 
@@ -335,15 +612,65 @@ async fn install_update(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 fn main() {
+    let hidden_start = std::env::args().any(|a| a == "--tray");
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, _shortcut, event| {
+                    if event.state() == ShortcutState::Pressed {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move { let _ = start_shot(&app); });
+                    }
+                })
+                .build(),
+        )
         .manage(Running::default())
-        .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update, extract_frames, preview_frame, reveal])
+        .manage(Tool::default())
+        .manage(ShotInfo::default())
+        .setup(move |app| {
+            // The shortcut and tray are extras: if either can't be set up (another program owns the
+            // shortcut, no tray on this PC), MyBrake must still start and work as before.
+            let _ = app.global_shortcut().register("ctrl+shift+s");
+            let tray_ok = (|| -> Result<(), Box<dyn std::error::Error>> {
+                let open = MenuItem::with_id(app, "open", "Open MyBrake", true, None::<&str>)?;
+                let shot = MenuItem::with_id(app, "shot", "Take a screenshot", true, None::<&str>)?;
+                let quit = MenuItem::with_id(app, "quit", "Quit MyBrake", true, None::<&str>)?;
+                let menu = Menu::with_items(app, &[&open, &shot, &quit])?;
+                let mut tray = TrayIconBuilder::new().tooltip("MyBrake").menu(&menu).on_menu_event(|app, ev| match ev.id.as_ref() {
+                    "open" => show_main(app),
+                    "shot" => { let app = app.clone(); tauri::async_runtime::spawn(async move { let _ = start_shot(&app); }); }
+                    "quit" => app.exit(0),
+                    _ => {}
+                });
+                if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
+                tray.build(app)?;
+                Ok(())
+            })()
+            .is_ok();
+            HAS_TRAY.store(tray_ok, Ordering::SeqCst); // without a tray, closing the window always quits
+            if hidden_start && tray_ok {
+                if let Some(w) = app.get_webview_window("main") { let _ = w.hide(); }
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && KEEP_RUNNING.load(Ordering::SeqCst) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
+        .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update, extract_frames, preview_frame, reveal,
+            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_info, shot_close, shot_save, shot_copy, set_background, set_autostart])
         .build(tauri::generate_context!())
         .expect("failed to start MyBrake")
         .run(|app, e| {
             if let RunEvent::Exit = e {
                 kill(&app.state::<Running>()); // don't leave HandBrakeCLI running (or paused) after closing
+                tool_cancel(app.state::<Tool>());
             }
         });
 }
@@ -362,5 +689,14 @@ mod tests {
         assert_eq!(parse_rotate(""), (0, 0));
         assert!(version_parts("v1.0.10") > version_parts("1.0.9"));
         assert!(version_parts("v1.0.2") <= version_parts("1.0.2"));
+    }
+
+    #[test]
+    fn reads_ffmpeg_info() {
+        let t = "Input #0, mov,mp4, from 'a.mov':\n  Duration: 00:02:30.05, start: 0.0, bitrate: 22000 kb/s\n  Stream #0:0: Video: hevc (Main 10) (hvc1 / 0x31637668), yuv420p10le(tv, bt2020nc/bt2020/smpte2084), 3840x2160 [SAR 1:1 DAR 16:9], 30 fps\n  Stream #0:1: Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, stereo, fltp\n";
+        let v = parse_info(t);
+        assert_eq!((v["duration"].as_f64().unwrap(), v["w"].as_u64().unwrap(), v["h"].as_u64().unwrap()), (150.05, 3840, 2160));
+        assert_eq!((v["vcodec"].as_str().unwrap(), v["acodec"].as_str().unwrap(), v["hdr"].as_str().unwrap()), ("hevc", "aac", "pq"));
+        assert_eq!(parse_info("Stream #0:0: Audio: mp3, 44100 Hz")["hasVideo"], json!(false));
     }
 }

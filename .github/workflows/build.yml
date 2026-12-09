@@ -60,6 +60,65 @@ jobs:
           "one=$one preview=$prev every=$every"
           if (-not $one -or -not $prev -or $every -ne 50) { throw "picture extraction gave the wrong result" }
 
+      - name: Test the Tools commands (same arguments tools.js builds)
+        shell: pwsh
+        run: |
+          $f = (Resolve-Path src-tauri/bin/ffmpeg.exe).Path
+          New-Item -ItemType Directory -Force t2 | Out-Null
+          function Ff([string[]]$a) {
+            & $f -hide_banner -loglevel error -nostdin -y @a
+            if ($LASTEXITCODE -ne 0) { throw "ffmpeg failed: $($a -join ' ')" }
+            $o = $a[-1]
+            if ($o -ne 'NUL' -and -not ((Test-Path $o) -and (Get-Item $o).Length -gt 0)) { throw "no output: $o" }
+            "ok  $o"
+          }
+          # a 6 s test clip with sound, plus a photo
+          Ff @('-f','lavfi','-i','testsrc2=size=640x360:rate=25:duration=6','-f','lavfi','-i','sine=frequency=440:duration=6','-c:v','libx264','-pix_fmt','yuv420p','-c:a','aac','-shortest','t2/in.mp4')
+          Ff @('-f','lavfi','-i','testsrc2=size=1600x1200:rate=1','-frames:v','1','t2/photo.jpg')
+          $inp = @('-i','t2/in.mp4'); $map = @('-map','0:v:0','-map','0:a:0?')
+          # Convert
+          Ff ($inp + $map + @('-c:v','libx264','-crf','23','-preset','medium','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','-movflags','+faststart','t2/c264.mp4'))
+          Ff ($inp + $map + @('-c:v','libx265','-crf','26','-preset','medium','-pix_fmt','yuv420p','-tag:v','hvc1','-c:a','aac','-b:a','160k','-movflags','+faststart','t2/c265.mp4'))
+          Ff ($inp + $map + @('-c:v','libx264','-crf','23','-preset','medium','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','t2/c.mov'))
+          Ff ($inp + $map + @('-c:v','libx264','-crf','23','-preset','medium','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','t2/c.mkv'))
+          Ff ($inp + $map + @('-c:v','libvpx-vp9','-crf','32','-b:v','0','-row-mt','1','-c:a','libopus','-b:a','128k','t2/c.webm'))
+          Ff ($inp + @('-an','-t','15','-vf','fps=12,scale=720:-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse','-loop','0','t2/c.gif'))
+          Ff ($inp + @('-vn','-map','0:a:0','-c:a','libmp3lame','-q:a','2','t2/c.mp3'))
+          Ff ($inp + @('-vn','-map','0:a:0','-c:a','pcm_s16le','t2/c.wav'))
+          Ff ($inp + $map + @('-c','copy','-movflags','+faststart','t2/copy.mp4'))
+          Ff ($inp + $map + @('-c','copy','t2/copy.mov'))
+          # Trim
+          Ff @('-ss','1','-i','t2/in.mp4','-t','3','-map','0:v:0','-map','0:a:0?','-c','copy','-avoid_negative_ts','make_zero','t2/cut-fast.mp4')
+          Ff @('-ss','1','-i','t2/in.mp4','-t','3','-map','0:v:0','-map','0:a:0?','-c:v','libx264','-crf','18','-preset','medium','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart','t2/cut-exact.mp4')
+          # Audio extractor
+          Ff ($inp + @('-vn','-map','0:a:0','-c:a','libmp3lame','-b:a','192k','t2/a.mp3'))
+          Ff ($inp + @('-vn','-map','0:a:0','-c:a','aac','-b:a','192k','t2/a.m4a'))
+          Ff ($inp + @('-vn','-map','0:a:0','-c:a','flac','t2/a.flac'))
+          Ff ($inp + @('-vn','-map','0:a:0','-c:a','copy','t2/a-copy.m4a'))
+          # Target size: two passes
+          $v = @('-c:v','libx264','-b:v','300k','-preset','medium','-pix_fmt','yuv420p','-vf','scale=-2:240','-passlogfile','t2/pass')
+          Ff ($inp + @('-map','0:v:0') + $v + @('-pass','1','-an','-f','null','NUL'))
+          Ff ($inp + $map + $v + @('-pass','2','-c:a','aac','-b:a','128k','-movflags','+faststart','t2/size.mp4'))
+          # Image compressor
+          $sc = @('-vf',"scale='if(gt(iw,ih),min(1280,iw),-2)':'if(gt(iw,ih),-2,min(1280,ih))'")
+          Ff (@('-i','t2/photo.jpg','-frames:v','1') + $sc + @('-map_metadata','-1','-q:v','9','t2/p.jpg'))
+          Ff (@('-i','t2/photo.jpg','-frames:v','1') + $sc + @('-map_metadata','-1','-c:v','libwebp','-quality','75','t2/p.webp'))
+          Ff (@('-i','t2/photo.jpg','-frames:v','1') + $sc + @('-map_metadata','-1','-c:v','libaom-av1','-crf','26','-cpu-used','6','-still-picture','1','-pix_fmt','yuv420p','t2/p.avif'))
+          Ff (@('-i','t2/photo.jpg','-frames:v','1') + $sc + @('-map_metadata','-1','-compression_level','9','t2/p.png'))
+          $w = (& $f -hide_banner -i t2/p.jpg 2>&1 | Out-String)
+          if ($w -notmatch '1280x960') { throw "image was not scaled to 1280x960: $w" }
+          # HDR to SDR: make a PQ HDR clip, then run the same filter chain the app uses
+          Ff @('-f','lavfi','-i','testsrc2=size=640x360:rate=25:duration=3','-vf','format=yuv420p10le','-c:v','libx265','-x265-params','colorprim=bt2020:transfer=smpte2084:colormatrix=bt2020nc:log-level=error','t2/hdr.mkv')
+          $info = (& $f -hide_banner -i t2/hdr.mkv 2>&1 | Out-String)
+          if ($info -notmatch 'smpte2084') { throw "test clip is not tagged HDR: $info" }
+          foreach ($tm in @(@('100','hable'), @('60','hable'), @('100','mobius'))) {
+            $vf = "zscale=t=linear:npl=$($tm[0]),format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=$($tm[1]):desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+            Ff @('-i','t2/hdr.mkv','-map','0:v:0','-vf',$vf,'-c:v','libx264','-crf','18','-preset','medium','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709',"t2/sdr-$($tm[1])-$($tm[0]).mp4")
+          }
+          $out = (& $f -hide_banner -i t2/sdr-hable-100.mp4 2>&1 | Out-String)
+          if ($out -match 'smpte2084') { throw "output is still HDR: $out" }
+          "Tools commands all work"
+
       - name: Make app icons
         run: npx --yes @tauri-apps/cli@2 icon app-icon.svg -o src-tauri/icons
 

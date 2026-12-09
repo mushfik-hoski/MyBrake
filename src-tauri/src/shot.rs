@@ -1,0 +1,103 @@
+//! Screen capture for the screenshot shortcut: copies the whole desktop (all monitors, real pixels)
+//! with plain Win32 GDI and writes it as a BMP, which the shot window shows and the user crops.
+
+use std::io::Write;
+use std::path::Path;
+use windows_sys::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC, GetDIBits, ReleaseDC, SelectObject,
+    BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, SRCCOPY,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+};
+
+pub struct Capture {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+    /// top-down BGRA, alpha forced to 255
+    pub bgra: Vec<u8>,
+}
+
+pub fn capture_screen() -> Result<Capture, String> {
+    unsafe {
+        let (x, y) = (GetSystemMetrics(SM_XVIRTUALSCREEN), GetSystemMetrics(SM_YVIRTUALSCREEN));
+        let (w, h) = (GetSystemMetrics(SM_CXVIRTUALSCREEN), GetSystemMetrics(SM_CYVIRTUALSCREEN));
+        if w <= 0 || h <= 0 {
+            return Err("Could not read the screen size".into());
+        }
+        let screen = GetDC(std::ptr::null_mut());
+        if screen.is_null() {
+            return Err("Could not read the screen".into());
+        }
+        let mem = CreateCompatibleDC(screen);
+        let bmp = CreateCompatibleBitmap(screen, w, h);
+        let old = SelectObject(mem, bmp);
+        let copied = BitBlt(mem, 0, 0, w, h, screen, x, y, SRCCOPY | CAPTUREBLT);
+
+        let mut bmi: BITMAPINFO = std::mem::zeroed();
+        bmi.bmiHeader.biSize = std::mem::size_of::<BITMAPINFOHEADER>() as u32;
+        bmi.bmiHeader.biWidth = w;
+        bmi.bmiHeader.biHeight = -h; // negative = top-down rows
+        bmi.bmiHeader.biPlanes = 1;
+        bmi.bmiHeader.biBitCount = 32;
+        bmi.bmiHeader.biCompression = BI_RGB;
+        let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+        let lines = GetDIBits(mem, bmp, 0, h as u32, bgra.as_mut_ptr().cast(), &mut bmi, DIB_RGB_COLORS);
+
+        SelectObject(mem, old);
+        DeleteObject(bmp);
+        DeleteDC(mem);
+        ReleaseDC(std::ptr::null_mut(), screen);
+
+        if copied == 0 || lines == 0 {
+            return Err("Windows would not let MyBrake copy the screen".into());
+        }
+        for px in bgra.chunks_exact_mut(4) {
+            px[3] = 255;
+        }
+        Ok(Capture { x, y, w, h, bgra })
+    }
+}
+
+/// 32-bit top-down BMP: no encoder needed and it loads instantly in the window.
+pub fn write_bmp(path: &Path, c: &Capture) -> Result<(), String> {
+    let data = c.bgra.len() as u32;
+    let mut f = std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| e.to_string())?);
+    let mut head = Vec::with_capacity(54);
+    head.extend_from_slice(b"BM");
+    head.extend_from_slice(&(54 + data).to_le_bytes());
+    head.extend_from_slice(&0u32.to_le_bytes());
+    head.extend_from_slice(&54u32.to_le_bytes());
+    head.extend_from_slice(&40u32.to_le_bytes());
+    head.extend_from_slice(&c.w.to_le_bytes());
+    head.extend_from_slice(&(-c.h).to_le_bytes());
+    head.extend_from_slice(&1u16.to_le_bytes());
+    head.extend_from_slice(&32u16.to_le_bytes());
+    head.extend_from_slice(&0u32.to_le_bytes());
+    head.extend_from_slice(&data.to_le_bytes());
+    head.extend_from_slice(&2835i32.to_le_bytes());
+    head.extend_from_slice(&2835i32.to_le_bytes());
+    head.extend_from_slice(&0u32.to_le_bytes());
+    head.extend_from_slice(&0u32.to_le_bytes());
+    f.write_all(&head).map_err(|e| e.to_string())?;
+    f.write_all(&c.bgra).map_err(|e| e.to_string())?;
+    f.flush().map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn bmp_header_is_54_bytes_then_pixels() {
+        let c = Capture { x: 0, y: 0, w: 2, h: 1, bgra: vec![1, 2, 3, 255, 4, 5, 6, 255] };
+        let p = std::env::temp_dir().join("mybrake-test.bmp");
+        write_bmp(&p, &c).unwrap();
+        let b = std::fs::read(&p).unwrap();
+        let _ = std::fs::remove_file(&p);
+        assert_eq!(b.len(), 54 + 8);
+        assert_eq!(&b[0..2], b"BM");
+        assert_eq!(i32::from_le_bytes(b[22..26].try_into().unwrap()), -1);
+    }
+}

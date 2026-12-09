@@ -21,3 +21,17 @@ Your HandBrake presets (`%AppData%\HandBrake\presets.json`) are only read, never
 "Extract frames": scrub the video to an exact frame and save it as PNG or JPG (as many as you like), or save every frame.
 This uses ffmpeg 9.1 (essentials build by gyan.dev, GPL), bundled in the installer with its license file.
 ffmpeg source: https://ffmpeg.org/download.html and https://github.com/GyanD/codexffmpeg
+
+## Tools (Tools button in the app)
+
+Convert any format, HDR to SDR, trim / cut, audio extractor, target-size compressor and image compressor. Each one runs
+the bundled ffmpeg (`src/tools.js` builds the arguments, `ffmpeg_run` in `src-tauri/src/main.rs` runs them). Output never
+overwrites a file: it is saved next to the original as `name_converted.mp4`, `name_cut.mp4`, and so on. CI runs every
+command on test files before a release is published.
+
+## Screenshot shortcut
+
+`Ctrl+Shift+S` works from anywhere while MyBrake is running (it can stay in the tray, and optionally start with Windows).
+It copies the real screen pixels with Windows GDI (`src-tauri/src/shot.rs`), shows them in `src/shot.html`, and you drag a
+box. The result is a plain PNG by default. Markup (mark, highlight, box, circle, arrow, text, blur) and Beautify
+(background, padding, corners, shadow) are optional. Saved in `Pictures\MyBrake` and copied to the clipboard.

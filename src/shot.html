@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MyBrake screenshot</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#f2f2f4;font:400 15px/1.45 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+  button,input,select{font:inherit;color:inherit}
+  #bg{position:fixed;left:0;top:0;width:100vw;height:100vh;display:block}
+  #dim{position:fixed;inset:0;background:rgba(0,0,0,.42);cursor:crosshair;touch-action:none}
+  #sel{position:fixed;display:none;border:2px solid #0a6cff;box-shadow:0 0 0 99999px rgba(0,0,0,.42);pointer-events:none}
+  #sel span{position:absolute;left:0;top:-28px;background:#111;color:#fff;font-size:12px;padding:3px 8px;border-radius:8px;white-space:nowrap}
+  #hint{position:fixed;left:50%;top:18px;transform:translateX(-50%);background:rgba(20,20,24,.85);border-radius:999px;padding:7px 16px;font-size:13px;pointer-events:none}
+  #ed{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(10,10,13,.72);backdrop-filter:blur(14px)}
+  .tb{display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center;background:#26262b;border-radius:16px;padding:5px;max-width:96vw}
+  .tb button,.tb select{border:0;background:none;border-radius:11px;padding:8px 12px;cursor:pointer;font-weight:500;font-size:14px;color:#b9b9c2}
+  .tb select{background:#33333a;color:#f2f2f4;padding:7px 8px}
+  .tb button[aria-pressed=true]{background:#fff;color:#111}
+  .tb .beauty[aria-pressed=true]{background:linear-gradient(180deg,#5aa9ff,#0a6cff);color:#fff}
+  .tb .primary{background:linear-gradient(180deg,#5aa9ff,#0a6cff);color:#fff}
+  .tb .div{width:1px;height:20px;background:#3a3a42;margin:0 2px}
+  .panel{display:none;gap:10px;flex-direction:column;background:#26262b;border-radius:16px;padding:12px 16px;width:min(560px,94vw)}
+  .panel.on{display:flex}
+  .prow{display:flex;align-items:center;gap:12px}
+  .prow label{width:82px;color:#9a9aa3;font-size:13px}
+  .prow input[type=range]{flex:1;accent-color:#0a6cff}
+  .sw{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+  .sw button{width:28px;height:28px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
+  .sw button[aria-pressed=true]{border-color:#fff}
+  .sw .own{width:auto;border-radius:999px;padding:0 12px;background:#33333a;font-size:13px;border:0}
+  .box{max-width:96vw;max-height:72vh;overflow:auto;position:relative;border-radius:10px;
+    background:conic-gradient(#0000 25%,#ffffff12 0 50%,#0000 0 75%,#ffffff12 0) 0 0/16px 16px}
+  #cv{display:block;cursor:crosshair;touch-action:none}
+  #txt{position:absolute;display:none;background:rgba(0,0,0,.35);border:1px dashed #fff;color:#ff3b30;font:700 20px "Segoe UI",sans-serif;padding:0 3px;outline:none;min-width:80px}
+  #toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#26262b;border-radius:14px;padding:11px 18px;display:none;box-shadow:0 14px 34px rgba(0,0,0,.5)}
+</style>
+</head>
+<body>
+<img id="bg" alt="">
+<div id="dim"></div><div id="sel"><span id="dimTxt"></span></div>
+<div id="hint">Drag a box around what you want &nbsp;·&nbsp; Enter = whole screen &nbsp;·&nbsp; Esc = cancel</div>
+
+<div id="ed">
+  <div class="tb" id="tb" role="toolbar" aria-label="Markup tools">
+    <button data-t="pen" aria-pressed="true">✎ Mark</button>
+    <button data-t="hi" aria-pressed="false">▮ Highlight</button>
+    <button data-t="rect" aria-pressed="false">▭ Box</button>
+    <button data-t="oval" aria-pressed="false">◯ Circle</button>
+    <button data-t="arrow" aria-pressed="false">➚ Arrow</button>
+    <button data-t="txt" aria-pressed="false">T Text</button>
+    <button data-t="blur" aria-pressed="false">▒ Blur</button>
+    <button id="undo">↶ Undo</button>
+    <span class="div"></span>
+    <button class="beauty" id="bt" aria-pressed="false">✦ Beautify</button>
+    <span class="div"></span>
+    <select id="fmt" aria-label="Picture type"><option value="png">PNG</option><option value="jpg">JPG</option></select>
+    <button id="copy">Copy</button>
+    <button class="primary" id="save">Save</button>
+    <button id="close" aria-label="Close">✕</button>
+  </div>
+  <div class="panel" id="panel" aria-label="Beautify options">
+    <div class="prow"><label>Background</label><div class="sw" id="sw"></div></div>
+    <div class="prow"><label>Padding</label><input type="range" id="pad" min="0" max="120" value="48"></div>
+    <div class="prow"><label>Corners</label><input type="range" id="rad" min="0" max="40" value="16"></div>
+    <div class="prow"><label>Shadow</label><input type="range" id="shd" min="0" max="80" value="30"></div>
+  </div>
+  <div class="box" id="box"><canvas id="cv"></canvas><input id="txt" aria-label="Text"></div>
+  <input type="file" id="file" accept="image/*" hidden>
+</div>
+<div id="toast" role="status"></div>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const T = window.__TAURI__;
+const inv = (c, a) => T.core.invoke(c, a);
+const GRADS = [['#7aa7ff','#b794ff'],['#ff9a8b','#ff6a88'],['#43e97b','#38f9d7'],['#fddb92','#d1fdff'],['#232526','#414345'],['#f6d365','#fda085'],['#667eea','#764ba2'],['#ffffff','#ffffff']];
+const S = { tool:'pen', beauty:false, bg:0, bgImg:null, pad:48, rad:16, shd:30 };
+let base = null, items = [], cur = null, K = 1, u = 1, P = 0;
+
+const close = () => inv('shot_close');
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') { if ($('txt').style.display === 'block') { $('txt').style.display = 'none'; return; } close(); }
+  if (e.key === 'Enter' && $('ed').style.display !== 'flex' && !sel0) crop(0, 0, innerWidth, innerHeight);
+  if (e.ctrlKey && e.key.toLowerCase() === 'z' && $('ed').style.display === 'flex') { e.preventDefault(); items.pop(); draw(); }
+});
+function toast(m, ms) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; if (ms) setTimeout(close, ms); }
+
+/* ---------- 1. the whole screen, pick a box ---------- */
+let sel0 = null, shotImg = null;
+(async () => {
+  const info = await inv('shot_info');
+  if (!info) return close();
+  shotImg = $('bg');
+  shotImg.src = T.core.convertFileSrc(info.path) + '?t=' + Date.now();
+  await shotImg.decode().catch(() => {});
+  $('dim').focus();
+})();
+const kx = () => shotImg.naturalWidth / innerWidth, ky = () => shotImg.naturalHeight / innerHeight;
+$('dim').onpointerdown = e => { sel0 = { x: e.clientX, y: e.clientY }; $('dim').setPointerCapture(e.pointerId); $('sel').style.display = 'block'; $('dim').style.background = 'none'; };
+$('dim').onpointermove = e => {
+  if (!sel0) return;
+  const l = Math.min(sel0.x, e.clientX), t = Math.min(sel0.y, e.clientY), w = Math.abs(e.clientX - sel0.x), h = Math.abs(e.clientY - sel0.y);
+  Object.assign($('sel').style, { left: l + 'px', top: t + 'px', width: w + 'px', height: h + 'px' });
+  $('dimTxt').textContent = `${Math.round(w * kx())} × ${Math.round(h * ky())}`;
+};
+$('dim').onpointerup = e => {
+  if (!sel0) return;
+  const l = Math.min(sel0.x, e.clientX), t = Math.min(sel0.y, e.clientY), w = Math.abs(e.clientX - sel0.x), h = Math.abs(e.clientY - sel0.y);
+  sel0 = null;
+  if (w < 6 || h < 6) { $('sel').style.display = 'none'; $('dim').style.background = ''; return; }
+  crop(l, t, w, h);
+};
+function crop(l, t, w, h) {
+  const sx = Math.round(l * kx()), sy = Math.round(t * ky()), sw = Math.max(1, Math.round(w * kx())), sh = Math.max(1, Math.round(h * ky()));
+  base = document.createElement('canvas'); base.width = sw; base.height = sh;
+  base.getContext('2d').drawImage(shotImg, sx, sy, sw, sh, 0, 0, sw, sh);   // plain copy of the real pixels
+  $('dim').style.display = $('sel').style.display = $('hint').style.display = 'none';
+  $('ed').style.display = 'flex';
+  u = Math.max(sw, sh) / 700; if (u < 1) u = 1;
+  draw();
+}
+
+/* ---------- 2. drawing (one renderer for the screen and for the saved picture) ---------- */
+function layout() { P = S.beauty ? S.pad * u : 0; return { W: base.width + 2 * P, H: base.height + 2 * P }; }
+function paint(ctx, k) {
+  const { W, H } = layout(), R = S.beauty ? S.rad * u : 0;
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W * k, H * k); ctx.setTransform(k, 0, 0, k, 0, 0);
+  if (S.beauty) {
+    if (S.bgImg) { const r = Math.max(W / S.bgImg.width, H / S.bgImg.height), iw = S.bgImg.width * r, ih = S.bgImg.height * r; ctx.drawImage(S.bgImg, (W - iw) / 2, (H - ih) / 2, iw, ih); }
+    else { const g = ctx.createLinearGradient(0, 0, W, H); g.addColorStop(0, GRADS[S.bg][0]); g.addColorStop(1, GRADS[S.bg][1]); ctx.fillStyle = g; ctx.fillRect(0, 0, W, H); }
+    if (S.shd) { ctx.save(); ctx.shadowColor = 'rgba(0,0,0,.4)'; ctx.shadowBlur = S.shd * u * k; ctx.shadowOffsetY = S.shd * u * k / 2; ctx.fillStyle = '#000'; ctx.beginPath(); ctx.roundRect(P, P, base.width, base.height, R); ctx.fill(); ctx.restore(); ctx.setTransform(k, 0, 0, k, 0, 0); }
+  }
+  ctx.save(); ctx.beginPath(); ctx.roundRect(P, P, base.width, base.height, R); ctx.clip();
+  ctx.drawImage(base, P, P);
+  ctx.translate(P, P);
+  for (const it of items) item(ctx, it, k);
+  ctx.restore();
+}
+function item(ctx, it, k) {
+  ctx.lineCap = ctx.lineJoin = 'round';
+  if (it.t === 'blur') {
+    ctx.save(); ctx.beginPath(); ctx.rect(it.x, it.y, it.w, it.h); ctx.clip();
+    ctx.filter = `blur(${Math.max(4, 11 * u * k)}px)`; ctx.drawImage(base, 0, 0); ctx.restore(); return;
+  }
+  if (it.t === 'txt') { ctx.fillStyle = '#ff3b30'; ctx.font = `700 ${22 * u}px "Segoe UI",sans-serif`; ctx.textBaseline = 'top'; ctx.fillText(it.s, it.x, it.y); return; }
+  ctx.beginPath();
+  if (it.t === 'pen' || it.t === 'hi') {
+    ctx.strokeStyle = it.t === 'pen' ? '#ff3b30' : 'rgba(255,225,74,.5)'; ctx.lineWidth = (it.t === 'pen' ? 3.5 : 20) * u;
+    it.p.forEach((q, i) => i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1])); if (it.p.length === 1) ctx.lineTo(it.p[0][0] + .1, it.p[0][1]); ctx.stroke(); return;
+  }
+  ctx.strokeStyle = ctx.fillStyle = '#ff3b30'; ctx.lineWidth = 3.5 * u;
+  const x = Math.min(it.x, it.x2), y = Math.min(it.y, it.y2), w = Math.abs(it.x2 - it.x), h = Math.abs(it.y2 - it.y);
+  if (it.t === 'rect') { ctx.roundRect(x, y, w, h, 4 * u); ctx.stroke(); }
+  else if (it.t === 'oval') { ctx.ellipse(x + w / 2, y + h / 2, w / 2, h / 2, 0, 0, Math.PI * 2); ctx.stroke(); }
+  else if (it.t === 'arrow') {
+    const a = Math.atan2(it.y2 - it.y, it.x2 - it.x), L = 16 * u;
+    ctx.moveTo(it.x, it.y); ctx.lineTo(it.x2, it.y2); ctx.stroke(); ctx.beginPath();
+    ctx.moveTo(it.x2, it.y2); ctx.lineTo(it.x2 - L * Math.cos(a - .45), it.y2 - L * Math.sin(a - .45)); ctx.lineTo(it.x2 - L * Math.cos(a + .45), it.y2 - L * Math.sin(a + .45)); ctx.closePath(); ctx.fill();
+  }
+}
+function draw() {
+  const { W, H } = layout();
+  K = Math.min(1, innerWidth * .92 / W, innerHeight * .62 / H);
+  const cv = $('cv'); cv.width = Math.max(1, Math.round(W * K)); cv.height = Math.max(1, Math.round(H * K));
+  paint(cv.getContext('2d'), K);
+  if (cur) { const c = cv.getContext('2d'); c.save(); c.setTransform(K, 0, 0, K, P * K, P * K); item(c, cur, K); c.restore(); }
+}
+
+/* ---------- 3. toolbar, markup, Beautify ---------- */
+$('tb').onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; S.tool = b.dataset.t; document.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
+$('undo').onclick = () => { items.pop(); draw(); };
+$('bt').onclick = () => { S.beauty = !S.beauty; $('bt').setAttribute('aria-pressed', S.beauty); $('panel').classList.toggle('on', S.beauty); draw(); };
+$('close').onclick = close;
+$('sw').innerHTML = GRADS.map((g, i) => `<button data-i="${i}" style="background:linear-gradient(135deg,${g[0]},${g[1]})" aria-label="Background ${i + 1}" aria-pressed="${i === 0}"></button>`).join('') + '<button class="own" id="own">Your image…</button>';
+$('sw').onclick = e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.id === 'own') return $('file').click();
+  S.bg = +b.dataset.i; S.bgImg = null; document.querySelectorAll('#sw button').forEach(x => x.setAttribute('aria-pressed', x === b)); draw();
+};
+$('file').onchange = e => {
+  const f = e.target.files[0]; if (!f) return;
+  const im = new Image(); im.onload = () => { S.bgImg = im; document.querySelectorAll('#sw button').forEach(x => x.setAttribute('aria-pressed', x.id === 'own')); draw(); }; im.src = URL.createObjectURL(f);
+};
+for (const [id, k] of [['pad','pad'],['rad','rad'],['shd','shd']]) $(id).oninput = e => { S[k] = +e.target.value; draw(); };
+
+const pos = e => { const r = $('cv').getBoundingClientRect(); return [(e.clientX - r.left) / K - P, (e.clientY - r.top) / K - P]; };
+$('cv').onpointerdown = e => {
+  const [x, y] = pos(e); $('cv').setPointerCapture(e.pointerId); e.preventDefault();
+  if (S.tool === 'txt') return textAt(x, y, e);
+  cur = S.tool === 'pen' || S.tool === 'hi' ? { t: S.tool, p: [[x, y]] } : { t: S.tool, x, y, x2: x, y2: y, w: 0, h: 0, ax: x, ay: y };
+};
+$('cv').onpointermove = e => {
+  if (!cur) return; const [x, y] = pos(e);
+  if (cur.p) cur.p.push([x, y]);
+  else { cur.x2 = x; cur.y2 = y; if (cur.t === 'blur') { cur.x = Math.min(cur.ax, x); cur.y = Math.min(cur.ay, y); cur.w = Math.abs(x - cur.ax); cur.h = Math.abs(y - cur.ay); } }
+  draw();
+};
+$('cv').onpointerup = () => { if (!cur) return; const c = cur; cur = null; if (c.t !== 'blur' || (c.w > 3 && c.h > 3)) items.push(c); draw(); };
+function textAt(x, y, e) {
+  const t = $('txt'), box = $('box').getBoundingClientRect();
+  Object.assign(t.style, { display: 'block', left: ((x + P) * K) + 'px', top: ((y + P) * K - 12) + 'px' }); t.value = ''; setTimeout(() => t.focus(), 0);
+  const done = ok => { t.onblur = t.onkeydown = null; if (ok && t.value.trim()) items.push({ t: 'txt', x, y: y - 10 * u, s: t.value }); t.style.display = 'none'; draw(); };
+  t.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); done(true); } if (ev.key === 'Escape') { ev.stopPropagation(); done(false); } };
+  t.onblur = () => done(true);
+}
+
+/* ---------- 4. copy and save ---------- */
+function exportBlob(type) {
+  const { W, H } = layout(), c = document.createElement('canvas'); c.width = Math.round(W); c.height = Math.round(H);
+  const ctx = c.getContext('2d');
+  if (type === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
+  paint(ctx, 1);
+  return new Promise(r => c.toBlob(r, type, .95));
+}
+const b64 = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });
+async function copyPng() {
+  const blob = await exportBlob('image/png');
+  try { await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]); }
+  catch (e) { await inv('shot_copy', { data: await b64(blob) }); }
+}
+$('copy').onclick = async () => { try { await copyPng(); toast('Copied to the clipboard', 700); } catch (e) { toast('Could not copy: ' + e); } };
+$('save').onclick = async () => {
+  try {
+    const fmt = $('fmt').value, blob = await exportBlob(fmt === 'jpg' ? 'image/jpeg' : 'image/png');
+    const d = new Date(), p = n => String(n).padStart(2, '0');
+    const name = `Screenshot ${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}.${p(d.getMinutes())}.${p(d.getSeconds())}`;
+    const path = await inv('shot_save', { data: await b64(blob), ext: fmt, name });
+    await copyPng().catch(() => {});
+    toast('Saved in Pictures\\MyBrake and copied', 1100);
+  } catch (e) { toast('Could not save: ' + e); }
+};
+</script>
+</body>
+</html>
