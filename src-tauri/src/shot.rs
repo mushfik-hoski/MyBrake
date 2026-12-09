@@ -26,12 +26,12 @@ unsafe extern "system" fn each_window(hwnd: HWND, lp: LPARAM) -> BOOL {
         return 1;
     }
     let mut cloaked: u32 = 0; // windows hidden by Windows itself (other virtual desktops, UWP shells)
-    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, (&mut cloaked as *mut u32).cast::<c_void>(), 4);
+    DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED as u32, (&mut cloaked as *mut u32).cast::<c_void>(), 4);
     if cloaked != 0 {
         return 1;
     }
     let mut r: RECT = std::mem::zeroed();
-    let ok = DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, (&mut r as *mut RECT).cast::<c_void>(), std::mem::size_of::<RECT>() as u32) == 0
+    let ok = DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS as u32, (&mut r as *mut RECT).cast::<c_void>(), std::mem::size_of::<RECT>() as u32) == 0
         || GetWindowRect(hwnd, &mut r) != 0;
     let (w, h) = (r.right - r.left, r.bottom - r.top);
     if ok && w >= 40 && h >= 40 {
