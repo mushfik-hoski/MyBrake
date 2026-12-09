@@ -10,16 +10,19 @@
   #dim{position:fixed;inset:0;background:rgba(0,0,0,.42);cursor:crosshair;touch-action:none}
   #sel{position:fixed;display:none;border:2px solid #0a6cff;box-shadow:0 0 0 99999px rgba(0,0,0,.42);pointer-events:none}
   #sel span{position:absolute;left:0;top:-28px;background:#111;color:#fff;font-size:12px;padding:3px 8px;border-radius:8px;white-space:nowrap}
-  #hint{position:fixed;left:50%;top:18px;transform:translateX(-50%);background:rgba(20,20,24,.85);border-radius:999px;padding:7px 16px;font-size:13px;pointer-events:none}
-  #ed{position:fixed;inset:0;display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:rgba(10,10,13,.72);backdrop-filter:blur(14px)}
-  .tb{display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center;background:#26262b;border-radius:16px;padding:5px;max-width:96vw}
+  #hint{position:fixed;left:50%;top:18px;transform:translateX(-50%);background:rgba(20,20,24,.88);border-radius:999px;padding:6px 8px 6px 16px;font-size:13px;display:flex;align-items:center;gap:12px;white-space:nowrap}
+  #hint button{border:0;border-radius:999px;padding:7px 14px;cursor:pointer;font-weight:600;background:linear-gradient(180deg,#5aa9ff,#0a6cff);color:#fff}
+  #ed{position:fixed;inset:0;display:none;pointer-events:none}
+  #ed>*{pointer-events:auto}
+  .tb{position:fixed;z-index:3;display:flex;flex-wrap:wrap;gap:4px;align-items:center;justify-content:center;background:#26262b;border-radius:16px;padding:5px;max-width:96vw;box-shadow:0 10px 30px rgba(0,0,0,.45)}
+  .tb .szt{color:#9a9aa3;font-size:12px;padding:0 6px;white-space:nowrap}
   .tb button,.tb select{border:0;background:none;border-radius:11px;padding:8px 12px;cursor:pointer;font-weight:500;font-size:14px;color:#b9b9c2}
   .tb select{background:#33333a;color:#f2f2f4;padding:7px 8px}
   .tb button[aria-pressed=true]{background:#fff;color:#111}
   .tb .beauty[aria-pressed=true]{background:linear-gradient(180deg,#5aa9ff,#0a6cff);color:#fff}
   .tb .primary{background:linear-gradient(180deg,#5aa9ff,#0a6cff);color:#fff}
   .tb .div{width:1px;height:20px;background:#3a3a42;margin:0 2px}
-  .panel{display:none;gap:10px;flex-direction:column;background:#26262b;border-radius:16px;padding:12px 16px;width:min(560px,94vw)}
+  .panel{position:fixed;z-index:3;display:none;gap:10px;flex-direction:column;background:#26262b;border-radius:16px;padding:12px 16px;width:min(560px,94vw);box-shadow:0 10px 30px rgba(0,0,0,.45)}
   .panel.on{display:flex}
   .prow{display:flex;align-items:center;gap:12px}
   .prow label{width:82px;color:#9a9aa3;font-size:13px}
@@ -28,9 +31,8 @@
   .sw button{width:28px;height:28px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
   .sw button[aria-pressed=true]{border-color:#fff}
   .sw .own{width:auto;border-radius:999px;padding:0 12px;background:#33333a;font-size:13px;border:0}
-  .box{max-width:96vw;max-height:72vh;overflow:auto;position:relative;border-radius:10px;
-    background:conic-gradient(#0000 25%,#ffffff12 0 50%,#0000 0 75%,#ffffff12 0) 0 0/16px 16px}
-  #cv{display:block;cursor:crosshair;touch-action:none}
+  .box{position:fixed;z-index:2;overflow:hidden}
+  #cv{display:block;width:100%;height:100%;cursor:crosshair;touch-action:none}
   #txt{position:absolute;display:none;background:rgba(0,0,0,.35);border:1px dashed #fff;color:#ff3b30;font:700 20px "Segoe UI",sans-serif;padding:0 3px;outline:none;min-width:80px}
   #toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#26262b;border-radius:14px;padding:11px 18px;display:none;box-shadow:0 14px 34px rgba(0,0,0,.5)}
 </style>
@@ -38,7 +40,7 @@
 <body>
 <img id="bg" alt="">
 <div id="dim"></div><div id="sel"><span id="dimTxt"></span></div>
-<div id="hint">Drag a box around what you want &nbsp;·&nbsp; Enter = whole screen &nbsp;·&nbsp; Esc = cancel</div>
+<div id="hint"><span>Drag a box around what you want &nbsp;·&nbsp; Enter = edit the whole screen &nbsp;·&nbsp; Esc = cancel</span><button id="whole">Whole screen: save now</button></div>
 
 <div id="ed">
   <div class="tb" id="tb" role="toolbar" aria-label="Markup tools">
@@ -53,6 +55,8 @@
     <span class="div"></span>
     <button class="beauty" id="bt" aria-pressed="false">✦ Beautify</button>
     <span class="div"></span>
+    <select id="sz" aria-label="Picture size"><option value="orig">Original size</option><option value="2x">2× bigger</option><option value="hd">HD (1920 wide)</option><option value="2k">2K (2560 wide)</option></select>
+    <span class="szt" id="szTxt"></span>
     <select id="fmt" aria-label="Picture type"><option value="png">PNG</option><option value="jpg">JPG</option></select>
     <button id="copy">Copy</button>
     <button class="primary" id="save">Save</button>
@@ -76,28 +80,28 @@ const T = window.__TAURI__;
 const inv = (c, a) => T.core.invoke(c, a);
 const GRADS = [['#7aa7ff','#b794ff'],['#ff9a8b','#ff6a88'],['#43e97b','#38f9d7'],['#fddb92','#d1fdff'],['#232526','#414345'],['#f6d365','#fda085'],['#667eea','#764ba2'],['#ffffff','#ffffff']];
 const S = { tool:'pen', beauty:false, bg:0, bgImg:null, pad:48, rad:16, shd:30 };
-let base = null, items = [], cur = null, K = 1, u = 1, P = 0;
+let base = null, items = [], cur = null, u = 1, P = 0;
 
 const close = () => inv('shot_close');
 addEventListener('keydown', e => {
   if (e.key === 'Escape') { if ($('txt').style.display === 'block') { $('txt').style.display = 'none'; return; } close(); }
-  if (e.key === 'Enter' && $('ed').style.display !== 'flex' && !sel0) crop(0, 0, innerWidth, innerHeight);
-  if (e.ctrlKey && e.key.toLowerCase() === 'z' && $('ed').style.display === 'flex') { e.preventDefault(); items.pop(); draw(); }
+  if (e.key === 'Enter' && !edit && !sel0) crop(0, 0, innerWidth, innerHeight);
+  if (e.ctrlKey && e.key.toLowerCase() === 'z' && edit) { e.preventDefault(); items.pop(); draw(); }
 });
 function toast(m, ms) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; if (ms) setTimeout(close, ms); }
 
 /* ---------- 1. the whole screen, pick a box ---------- */
-let sel0 = null, shotImg = null;
+let sel0 = null, shotImg = null, edit = false, rect = null, cs = 1;
 (async () => {
   const info = await inv('shot_info');
   if (!info) return close();
   shotImg = $('bg');
   shotImg.src = T.core.convertFileSrc(info.path) + '?t=' + Date.now();
   await shotImg.decode().catch(() => {});
-  $('dim').focus();
+  inv('shot_show');   // the window only appears once the frozen picture is ready, so the screen just freezes in place
 })();
 const kx = () => shotImg.naturalWidth / innerWidth, ky = () => shotImg.naturalHeight / innerHeight;
-$('dim').onpointerdown = e => { sel0 = { x: e.clientX, y: e.clientY }; $('dim').setPointerCapture(e.pointerId); $('sel').style.display = 'block'; $('dim').style.background = 'none'; };
+$('dim').onpointerdown = e => { if (edit) return; sel0 = { x: e.clientX, y: e.clientY }; $('dim').setPointerCapture(e.pointerId); $('sel').style.display = 'block'; $('dim').style.background = 'none'; };
 $('dim').onpointermove = e => {
   if (!sel0) return;
   const l = Math.min(sel0.x, e.clientX), t = Math.min(sel0.y, e.clientY), w = Math.abs(e.clientX - sel0.x), h = Math.abs(e.clientY - sel0.y);
@@ -111,12 +115,15 @@ $('dim').onpointerup = e => {
   if (w < 6 || h < 6) { $('sel').style.display = 'none'; $('dim').style.background = ''; return; }
   crop(l, t, w, h);
 };
+$('whole').onclick = () => { crop(0, 0, innerWidth, innerHeight); $('ed').style.visibility = 'hidden'; $('sel').style.display = 'none'; $('save').onclick(); };
 function crop(l, t, w, h) {
   const sx = Math.round(l * kx()), sy = Math.round(t * ky()), sw = Math.max(1, Math.round(w * kx())), sh = Math.max(1, Math.round(h * ky()));
   base = document.createElement('canvas'); base.width = sw; base.height = sh;
   base.getContext('2d').drawImage(shotImg, sx, sy, sw, sh, 0, 0, sw, sh);   // plain copy of the real pixels
-  $('dim').style.display = $('sel').style.display = $('hint').style.display = 'none';
-  $('ed').style.display = 'flex';
+  edit = true; rect = { l, t, w, h };
+  $('dim').style.display = $('hint').style.display = $('dimTxt').style.display = 'none';
+  Object.assign($('sel').style, { display: 'block', left: l + 'px', top: t + 'px', width: w + 'px', height: h + 'px' });
+  $('ed').style.display = 'block';
   u = Math.max(sw, sh) / 700; if (u < 1) u = 1;
   draw();
 }
@@ -125,6 +132,7 @@ function crop(l, t, w, h) {
 function layout() { P = S.beauty ? S.pad * u : 0; return { W: base.width + 2 * P, H: base.height + 2 * P }; }
 function paint(ctx, k) {
   const { W, H } = layout(), R = S.beauty ? S.rad * u : 0;
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = 'high';
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.clearRect(0, 0, W * k, H * k); ctx.setTransform(k, 0, 0, k, 0, 0);
   if (S.beauty) {
     if (S.bgImg) { const r = Math.max(W / S.bgImg.width, H / S.bgImg.height), iw = S.bgImg.width * r, ih = S.bgImg.height * r; ctx.drawImage(S.bgImg, (W - iw) / 2, (H - ih) / 2, iw, ih); }
@@ -160,12 +168,31 @@ function item(ctx, it, k) {
   }
 }
 function draw() {
-  const { W, H } = layout();
-  K = Math.min(1, innerWidth * .92 / W, innerHeight * .62 / H);
-  const cv = $('cv'); cv.width = Math.max(1, Math.round(W * K)); cv.height = Math.max(1, Math.round(H * K));
-  paint(cv.getContext('2d'), K);
-  if (cur) { const c = cv.getContext('2d'); c.save(); c.setTransform(K, 0, 0, K, P * K, P * K); item(c, cur, K); c.restore(); }
+  const { W, H } = layout(), cv = $('cv'), one = 1 / kx();   // one = screen px per picture pixel when shown 1:1
+  cs = S.beauty ? Math.min(one, innerWidth * .92 / W, (innerHeight - 190) / H) : one;
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }   // full resolution: no scaling, so it stays sharp
+  const CW = W * cs, CH = H * cs;
+  const L = S.beauty ? (innerWidth - CW) / 2 : rect.l, T = S.beauty ? Math.max(12, (innerHeight - CH - 120) / 2) : rect.t;
+  Object.assign($('box').style, { left: L + 'px', top: T + 'px', width: CW + 'px', height: CH + 'px' });
+  $('sel').style.display = S.beauty ? 'none' : 'block';
+  Object.assign($('dim').style, { display: S.beauty ? 'block' : 'none', background: 'rgba(10,10,13,.8)' });
+  const c = cv.getContext('2d'); paint(c, 1);
+  if (cur) { c.save(); c.setTransform(1, 0, 0, 1, P, P); item(c, cur, 1); c.restore(); }
+  dock(L, T, CW, CH); szUpdate(W, H);
 }
+// toolbar floats next to the picture: below it, or above if there is no room
+function dock(L, T, CW, CH) {
+  const tb = $('tb'), pn = $('panel'), tw = tb.offsetWidth, th = tb.offsetHeight, ph = S.beauty ? pn.offsetHeight + 8 : 0;
+  let ty = T + CH + 10;
+  if (ty + th + ph > innerHeight - 8) ty = T - th - ph - 10;
+  if (ty < 8) ty = Math.max(8, innerHeight - th - ph - 18);
+  const fit = (x, w) => Math.min(Math.max(8, x), innerWidth - w - 8);
+  Object.assign(tb.style, { left: fit(L + CW / 2 - tw / 2, tw) + 'px', top: ty + 'px' });
+  Object.assign(pn.style, { left: fit(L + CW / 2 - pn.offsetWidth / 2, pn.offsetWidth) + 'px', top: (ty + th + 8) + 'px' });
+}
+function expScale(W) { const v = $('sz').value; return Math.min(Math.max(1, v === '2x' ? 2 : v === 'hd' ? 1920 / W : v === '2k' ? 2560 / W : 1), 16000 / W); }
+function szUpdate(W, H) { const f = expScale(W); $('szTxt').textContent = Math.round(W * f) + ' × ' + Math.round(H * f); }
+$('sz').onchange = () => { const { W, H } = layout(); szUpdate(W, H); };
 
 /* ---------- 3. toolbar, markup, Beautify ---------- */
 $('tb').onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; S.tool = b.dataset.t; document.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
@@ -184,7 +211,7 @@ $('file').onchange = e => {
 };
 for (const [id, k] of [['pad','pad'],['rad','rad'],['shd','shd']]) $(id).oninput = e => { S[k] = +e.target.value; draw(); };
 
-const pos = e => { const r = $('cv').getBoundingClientRect(); return [(e.clientX - r.left) / K - P, (e.clientY - r.top) / K - P]; };
+const pos = e => { const r = $('cv').getBoundingClientRect(); return [(e.clientX - r.left) / cs - P, (e.clientY - r.top) / cs - P]; };
 $('cv').onpointerdown = e => {
   const [x, y] = pos(e); $('cv').setPointerCapture(e.pointerId); e.preventDefault();
   if (S.tool === 'txt') return textAt(x, y, e);
@@ -198,8 +225,8 @@ $('cv').onpointermove = e => {
 };
 $('cv').onpointerup = () => { if (!cur) return; const c = cur; cur = null; if (c.t !== 'blur' || (c.w > 3 && c.h > 3)) items.push(c); draw(); };
 function textAt(x, y, e) {
-  const t = $('txt'), box = $('box').getBoundingClientRect();
-  Object.assign(t.style, { display: 'block', left: ((x + P) * K) + 'px', top: ((y + P) * K - 12) + 'px' }); t.value = ''; setTimeout(() => t.focus(), 0);
+  const t = $('txt');
+  Object.assign(t.style, { display: 'block', left: ((x + P) * cs) + 'px', top: ((y + P) * cs - 12 * u * cs) + 'px', fontSize: (22 * u * cs) + 'px' }); t.value = ''; setTimeout(() => t.focus(), 0);
   const done = ok => { t.onblur = t.onkeydown = null; if (ok && t.value.trim()) items.push({ t: 'txt', x, y: y - 10 * u, s: t.value }); t.style.display = 'none'; draw(); };
   t.onkeydown = ev => { if (ev.key === 'Enter') { ev.preventDefault(); done(true); } if (ev.key === 'Escape') { ev.stopPropagation(); done(false); } };
   t.onblur = () => done(true);
@@ -207,10 +234,10 @@ function textAt(x, y, e) {
 
 /* ---------- 4. copy and save ---------- */
 function exportBlob(type) {
-  const { W, H } = layout(), c = document.createElement('canvas'); c.width = Math.round(W); c.height = Math.round(H);
+  const { W, H } = layout(), f = expScale(W), c = document.createElement('canvas'); c.width = Math.round(W * f); c.height = Math.round(H * f);
   const ctx = c.getContext('2d');
   if (type === 'image/jpeg') { ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); }
-  paint(ctx, 1);
+  paint(ctx, f);
   return new Promise(r => c.toBlob(r, type, .95));
 }
 const b64 = blob => new Promise(r => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsDataURL(blob); });

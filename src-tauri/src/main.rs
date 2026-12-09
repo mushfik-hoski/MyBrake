@@ -462,9 +462,13 @@ fn start_shot(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let _ = win.set_position(PhysicalPosition::new(cap.x, cap.y));
     let _ = win.set_size(PhysicalSize::new(cap.w as u32, cap.h as u32));
-    let _ = win.show();
-    let _ = win.set_focus();
+    // stays hidden until the page has the frozen picture ready (shot_show), so there is no black flash
     Ok(())
+}
+
+#[tauri::command]
+fn shot_show(app: AppHandle) {
+    if let Some(w) = app.get_webview_window("shot") { let _ = w.show(); let _ = w.set_focus(); }
 }
 
 /// Starts a screenshot (the shortcut does the same). Done off the UI thread so the window can be built.
@@ -664,7 +668,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update, extract_frames, preview_frame, reveal,
-            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_info, shot_close, shot_save, shot_copy, set_background, set_autostart])
+            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_info, shot_close, shot_show, shot_save, shot_copy, set_background, set_autostart])
         .build(tauri::generate_context!())
         .expect("failed to start MyBrake")
         .run(|app, e| {
