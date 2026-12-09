@@ -118,6 +118,7 @@ jobs:
           $out = (& $f -hide_banner -i t2/sdr-hable-100.mp4 2>&1 | Out-String)
           if ($out -match 'smpte2084') { throw "output is still HDR: $out" }
           "Tools commands all work"
+          exit 0  # the last "ffmpeg -i" check has no output file, so ffmpeg leaves exit code 1 behind
 
       - name: Make app icons
         run: npx --yes @tauri-apps/cli@2 icon app-icon.svg -o src-tauri/icons
