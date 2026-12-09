@@ -230,7 +230,7 @@ async fn extract_frames(app: AppHandle, input: String, mode: String, at: f64, st
             "many" | "every" => {
                 target = free_name(&dir, &format!("{stem}_frames"), "");
                 std::fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-                cmd.args(["-i", &input, "-an", "-fps_mode", if mode == "every" { "0" } else { "vfr" }]);
+                cmd.args(["-i", &input, "-an", "-fps_mode", if mode == "every" { "passthrough" } else { "vfr" }]);
                 if mode == "many" { cmd.args(["-vf", &format!("fps=1/{step}")]); }
                 if ext == ".jpg" { cmd.args(["-q:v", "2"]); }
                 cmd.arg(target.join(format!("frame_%05d{ext}")));
