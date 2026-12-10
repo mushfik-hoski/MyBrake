@@ -496,6 +496,12 @@ fn shot_show(app: AppHandle, state: State<ShotInfo>) {
     }
 }
 
+/// Which shortcut is really active, so the Tools window never names the wrong one.
+#[tauri::command]
+fn shot_shortcut(app: AppHandle) -> &'static str {
+    if app.global_shortcut().is_registered("super+c") { "Win+C" } else { "Ctrl+Shift+S" }
+}
+
 /// Starts a screenshot (the shortcut does the same). Done off the UI thread so the window can be built.
 #[tauri::command]
 fn shot_start(app: AppHandle) {
@@ -678,7 +684,10 @@ fn main() {
         .setup(move |app| {
             // The shortcut and tray are extras: if either can't be set up (another program owns the
             // shortcut, no tray on this PC), MyBrake must still start and work as before.
-            let _ = app.global_shortcut().register("ctrl+shift+s");
+            // Win+C is the shortcut; if Windows or another program keeps it, fall back to Ctrl+Shift+S so there is always one
+            if app.global_shortcut().register("super+c").is_err() {
+                let _ = app.global_shortcut().register("ctrl+shift+s");
+            }
             let tray_ok = (|| -> Result<(), Box<dyn std::error::Error>> {
                 let open = MenuItem::with_id(app, "open", "Open MyBrake", true, None::<&str>)?;
                 let shot = MenuItem::with_id(app, "shot", "Take a screenshot", true, None::<&str>)?;
@@ -715,7 +724,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update, extract_frames, preview_frame, reveal,
-            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_info, shot_close, shot_show, shot_bytes, shot_save, shot_copy, copy_color, set_background, set_autostart])
+            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_shortcut, shot_info, shot_close, shot_show, shot_bytes, shot_save, shot_copy, copy_color, set_background, set_autostart])
         .build(tauri::generate_context!())
         .expect("failed to start MyBrake")
         .run(|app, e| {

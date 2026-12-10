@@ -31,7 +31,7 @@ command on test files before a release is published.
 
 ## Screenshot shortcut
 
-`Ctrl+Shift+S` works from anywhere while MyBrake is running (it can stay in the tray, and optionally start with Windows).
+`Win+C` (or `Ctrl+Shift+S` if Windows keeps Win+C for itself) works from anywhere while MyBrake is running (it can stay in the tray, and optionally start with Windows).
 It copies the real screen pixels with Windows GDI (`src-tauri/src/shot.rs`), shows them in `src/shot.html`, and you drag a
 box. The result is a plain PNG by default. Markup (mark, highlight, box, circle, arrow, text, blur) and Beautify
 (background, padding, corners, shadow) are optional. Saved in `Pictures\MyBrake` and copied to the clipboard.
