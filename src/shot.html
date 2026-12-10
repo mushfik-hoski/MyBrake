@@ -13,6 +13,11 @@
   [hidden]{display:none!important}
   #hov{position:fixed;display:none;border:2px solid #0a6cff;background:rgba(10,108,255,.16);pointer-events:none}
   #hint{position:fixed;left:50%;top:18px;transform:translateX(-50%);background:rgba(20,20,24,.88);border-radius:999px;padding:6px 8px 6px 16px;font-size:13px;display:flex;align-items:center;gap:12px;white-space:nowrap}
+  #hint button.alt{background:#3a3a42}
+  #loupe{position:fixed;display:none;pointer-events:none;z-index:5;text-align:center}
+  #loupe canvas{width:132px;height:132px;border-radius:50%;border:3px solid #fff;box-shadow:0 6px 20px rgba(0,0,0,.5);display:block;image-rendering:pixelated}
+  #loupe b{display:inline-block;margin-top:6px;background:#111;color:#fff;font:600 13px/1 ui-monospace,Consolas,monospace;padding:5px 9px;border-radius:8px}
+  .tb .own{background:conic-gradient(#ff3b30,#ffcc00,#34c759,#0a84ff,#bf5af2,#ff3b30)}
   #hint button{border:0;border-radius:999px;padding:7px 14px;cursor:pointer;font-weight:600;background:linear-gradient(180deg,#5aa9ff,#0a6cff);color:#fff}
   #ed{position:fixed;inset:0;display:none;pointer-events:none}
   #ed>*{pointer-events:auto}
@@ -56,8 +61,8 @@
 </head>
 <body>
 <img id="bg" alt="">
-<div id="dim"></div><div id="hov"></div><div id="sel"><span id="dimTxt"></span></div>
-<div id="hint"><span>Drag a box, or click a window &nbsp;·&nbsp; Enter = edit the whole screen &nbsp;·&nbsp; Esc = cancel</span><button id="whole">Whole screen: save now</button></div>
+<div id="dim"></div><div id="hov"></div><div id="loupe"><canvas id="lc" width="132" height="132"></canvas><b id="lx">#------</b></div><div id="sel"><span id="dimTxt"></span></div>
+<div id="hint"><span>Drag a box, or click a window &nbsp;·&nbsp; Enter = edit the whole screen &nbsp;·&nbsp; Esc = cancel</span><button class="alt" id="pick" title="Copy the colour of any pixel (C)">Pick a colour</button><button id="whole">Whole screen: save now</button></div>
 
 <div id="ed">
   <div class="tb" id="tb" role="toolbar" aria-label="Markup tools">
@@ -106,16 +111,17 @@ let base = null, items = [], cur = null, u = 1, P = 0;
 const close = () => inv('shot_close');
 addEventListener('keydown', e => {
   if (e.key === 'Escape') { if ($('txt').style.display === 'block') { $('txt').style.display = 'none'; return; } close(); }
+  if (e.key.toLowerCase() === 'c' && !edit && !sel0 && !e.ctrlKey) togglePick();
   if (e.key === 'Enter' && !edit && !sel0) crop(0, 0, innerWidth, innerHeight);
   if (e.ctrlKey && e.key.toLowerCase() === 'z' && edit) { e.preventDefault(); items.pop(); draw(); }
 });
 function toast(m, ms) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; if (ms) setTimeout(close, ms); }
 
 /* ---------- 1. the whole screen, pick a box ---------- */
-let sel0 = null, shotImg = $('bg'), edit = false, rect = null, cs = 1, hov = null, winList = [], org = [0, 0], shown = 0;
+let picking = false, pcv = null, sel0 = null, shotImg = $('bg'), edit = false, rect = null, cs = 1, hov = null, winList = [], org = [0, 0], shown = 0;
 const hexA = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 function reset() {   // the window is reused, so every screenshot starts from a clean page
-  items = []; cur = null; base = null; edit = false; rect = null; sel0 = null; hov = null;
+  items = []; cur = null; base = null; edit = false; rect = null; sel0 = null; hov = null; picking = false; pcv = null; $('loupe').style.display = 'none';
   S.tool = 'pen'; S.beauty = false;
   document.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', x.dataset.t === 'pen'));
   $('bt').setAttribute('aria-pressed', false); $('panel').classList.remove('on'); $('opts').classList.remove('on'); $('swatches').hidden = true;
@@ -136,9 +142,10 @@ async function begin() {
 }
 T.event.listen('shot-begin', begin); begin();
 const kx = () => shotImg.naturalWidth / innerWidth, ky = () => shotImg.naturalHeight / innerHeight;
-$('dim').onpointerdown = e => { if (edit) return; $('hint').style.display = 'none'; sel0 = { x: e.clientX, y: e.clientY }; $('dim').setPointerCapture(e.pointerId); $('sel').style.display = 'block'; $('dim').style.background = 'none'; };
+$('dim').onpointerdown = e => { if (edit) return; if (picking) return pickClick(e); $('hint').style.display = 'none'; sel0 = { x: e.clientX, y: e.clientY }; $('dim').setPointerCapture(e.pointerId); $('sel').style.display = 'block'; $('dim').style.background = 'none'; };
 $('dim').onpointermove = e => {
   if (edit) return;
+  if (picking) return pickMove(e);
   if (!sel0) return hover(e);
   if (Math.hypot(e.clientX - sel0.x, e.clientY - sel0.y) > 5) $('hov').style.display = 'none';
   const l = Math.min(sel0.x, e.clientX), t = Math.min(sel0.y, e.clientY), w = Math.abs(e.clientX - sel0.x), h = Math.abs(e.clientY - sel0.y);
@@ -153,6 +160,33 @@ $('dim').onpointerup = e => {
   crop(l, t, w, h);
 };
 $('whole').onclick = () => { crop(0, 0, innerWidth, innerHeight, true); $('ed').style.visibility = 'hidden'; $('sel').style.display = 'none'; $('save').onclick(); };
+// eyedropper: move over the frozen screen, click to copy the colour of that pixel as #RRGGBB
+const hex2 = n => n.toString(16).padStart(2, '0');
+function pixelAt(e) {
+  if (!pcv) { pcv = document.createElement('canvas'); pcv.width = shotImg.naturalWidth; pcv.height = shotImg.naturalHeight; pcv.getContext('2d', { willReadFrequently: true }).drawImage(shotImg, 0, 0); }
+  const x = Math.min(pcv.width - 1, Math.max(0, Math.round(e.clientX * kx()))), y = Math.min(pcv.height - 1, Math.max(0, Math.round(e.clientY * ky())));
+  const d = pcv.getContext('2d').getImageData(x, y, 1, 1).data;
+  return { x, y, hex: '#' + hex2(d[0]) + hex2(d[1]) + hex2(d[2]) };
+}
+function togglePick() {
+  picking = !picking;
+  $('hint').style.display = picking ? 'none' : 'flex'; $('hov').style.display = 'none'; hov = null;
+  $('loupe').style.display = 'none'; $('dim').style.cursor = picking ? 'crosshair' : '';
+}
+$('pick').onclick = togglePick;
+function pickMove(e) {
+  const p = pixelAt(e), lc = $('lc').getContext('2d'), lp = $('loupe');
+  lc.imageSmoothingEnabled = false; lc.clearRect(0, 0, 132, 132); lc.drawImage(pcv, p.x - 5, p.y - 5, 11, 11, 0, 0, 132, 132);
+  lc.strokeStyle = '#fff'; lc.lineWidth = 2; lc.strokeRect(60, 60, 12, 12); lc.strokeStyle = '#000'; lc.lineWidth = 1; lc.strokeRect(58.5, 58.5, 15, 15);
+  $('lx').textContent = p.hex.toUpperCase();
+  Object.assign(lp.style, { display: 'block', left: Math.min(e.clientX + 24, innerWidth - 150) + 'px', top: Math.min(e.clientY + 24, innerHeight - 180) + 'px' });
+}
+async function pickClick(e) {
+  const hexv = pixelAt(e).hex.toUpperCase();
+  try { await navigator.clipboard.writeText(hexv); } catch (err) { try { await inv('copy_color', { hex: hexv }); } catch (e2) { return toast('Colour is ' + hexv + ' (could not copy)', 1800); } }
+  toast('Copied ' + hexv, 1100);
+}
+
 // hover a window to outline it; click once to capture just that window
 function hover(e) {
   const px = e.clientX * kx() + org[0], py = e.clientY * ky() + org[1];
@@ -248,13 +282,15 @@ $('sz').onchange = () => { const { W, H } = layout(); szUpdate(W, H); };
 /* ---------- 3. toolbar, markup, Beautify ---------- */
 $('tb').onclick = e => { const b = e.target.closest('[data-t]'); if (!b) return; S.tool = b.dataset.t; document.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', x === b)); };
 const COLORS = ['#ff3b30', '#ffcc00', '#34c759', '#0a84ff', '#ffffff', '#111111'];
-$('swatches').innerHTML = COLORS.map(c => `<button class="cs${c === S.color ? ' on' : ''}" data-c="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join('');
+$('swatches').innerHTML = COLORS.map(c => `<button class="cs${c === S.color ? ' on' : ''}" data-c="${c}" style="background:${c}" aria-label="Colour ${c}"></button>`).join('') + '<button class="cs own" id="ownCol" title="Any colour" aria-label="Choose any colour"></button><input type="color" id="colIn" value="#ff3b30" hidden>';
 $('colBtn').onclick = () => { $('swatches').hidden = !$('swatches').hidden; draw(); };
 $('swatches').onclick = e => {
   const b = e.target.closest('.cs'); if (!b) return;
+  if (b.id === 'ownCol') return $('colIn').click();
   S.color = b.dataset.c; $('cdot').style.background = S.color; $('swatches').hidden = true;
   document.querySelectorAll('#swatches .cs').forEach(x => x.classList.toggle('on', x === b)); draw();
 };
+$('colIn').oninput = () => { S.color = $('colIn').value; $('cdot').style.background = S.color; document.querySelectorAll('#swatches .cs').forEach(x => x.classList.remove('on')); draw(); };
 $('undo').onclick = () => { items.pop(); draw(); };
 $('bt').onclick = () => { S.beauty = !S.beauty; $('bt').setAttribute('aria-pressed', S.beauty); $('panel').classList.toggle('on', S.beauty); draw(); };
 $('close').onclick = close;

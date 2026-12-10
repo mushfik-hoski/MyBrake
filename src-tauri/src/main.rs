@@ -554,6 +554,22 @@ async fn shot_copy(data: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+/// Copies a colour code like #1A2B3C as text (fallback when the window's own clipboard access is refused).
+#[tauri::command]
+async fn copy_color(hex: String) -> Result<(), String> {
+    let ok = hex.len() == 7 && hex.starts_with('#') && hex[1..].chars().all(|c| c.is_ascii_hexdigit()); // only a plain colour code ever reaches PowerShell
+    if !ok { return Err("Not a colour code".into()); }
+    tauri::async_runtime::spawn_blocking(move || {
+        let done = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("Set-Clipboard -Value '{}'", hex)])
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW)
+            .status().map(|s| s.success()).unwrap_or(false);
+        if done { Ok(()) } else { Err("Could not copy to the clipboard".to_string()) }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Keep MyBrake running in the tray when its window is closed (so the screenshot shortcut still works).
 #[tauri::command]
 fn set_background(on: bool) {
@@ -699,7 +715,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update, extract_frames, preview_frame, reveal,
-            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_info, shot_close, shot_show, shot_bytes, shot_save, shot_copy, set_background, set_autostart])
+            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_info, shot_close, shot_show, shot_bytes, shot_save, shot_copy, copy_color, set_background, set_autostart])
         .build(tauri::generate_context!())
         .expect("failed to start MyBrake")
         .run(|app, e| {
