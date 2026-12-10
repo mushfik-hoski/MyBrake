@@ -708,8 +708,9 @@ if (api) {
   api.listen('tauri://drag-leave', () => $('win').classList.remove('dragging'));
   api.listen('tauri://drag-drop', e => { $('win').classList.remove('dragging'); if (e.payload.paths && e.payload.paths.length) addFiles(e.payload.paths); });
   // new version on GitHub -> show the Update button
-  api.invoke('check_update').then(u => {
-    if (!u) return;
+  // checked at launch and again whenever the window is focused, so an app left running in the tray still finds updates
+  const checkUpd = () => api.invoke('check_update').then(u => {
+    if (!u || !$('upd').hidden) return;
     const b = $('upd');
     b.hidden = false; b.textContent = `Update to ${u.version}`; b.title = 'Download and install the new MyBrake';
     b.onclick = async () => {
@@ -719,6 +720,7 @@ if (api) {
       catch (e) { b.disabled = false; b.textContent = `Update to ${u.version}`; showErr(String(e)); }
     };
   }).catch(() => {});
+  checkUpd(); window.addEventListener('focus', checkUpd);
   api.invoke('user_presets').then(r => {
     userPresets = r;
     $('moreSel').innerHTML = '<option value="">All HandBrake presets…</option>' +
