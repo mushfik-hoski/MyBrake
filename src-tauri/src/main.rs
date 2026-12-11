@@ -560,17 +560,60 @@ async fn shot_copy(data: String) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
-/// Copies a colour code like #1A2B3C as text (fallback when the window's own clipboard access is refused).
+/// Copies text (a colour code, or words read from a screenshot). Fallback when the window's own clipboard access is refused.
 #[tauri::command]
-async fn copy_color(hex: String) -> Result<(), String> {
-    let ok = hex.len() == 7 && hex.starts_with('#') && hex[1..].chars().all(|c| c.is_ascii_hexdigit()); // only a plain colour code ever reaches PowerShell
-    if !ok { return Err("Not a colour code".into()); }
+async fn copy_text(text: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
+        // the text goes through a file, never the command line, so nothing in it can run as a command
+        let file = std::env::temp_dir().join("mybrake-clip.txt");
+        std::fs::write(&file, text.as_bytes()).map_err(|e| e.to_string())?;
         let done = Command::new("powershell.exe")
-            .args(["-NoProfile", "-NonInteractive", "-Command", &format!("Set-Clipboard -Value '{}'", hex)])
+            .args(["-NoProfile", "-NonInteractive", "-Command", "Set-Clipboard -Value (Get-Content -Raw -Encoding UTF8 -LiteralPath $env:MYBRAKE_FILE)"])
+            .env("MYBRAKE_FILE", &file)
             .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).creation_flags(NO_WINDOW)
             .status().map(|s| s.success()).unwrap_or(false);
+        let _ = std::fs::remove_file(&file);
         if done { Ok(()) } else { Err("Could not copy to the clipboard".to_string()) }
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+// Windows' own text reader (Windows.Media.Ocr), offline. One word per output line: line-no TAB x TAB y TAB w TAB h TAB word
+const OCR_PS: &str = r#"$ErrorActionPreference='Stop'
+[Console]::OutputEncoding=[Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null=[Windows.Storage.StorageFile,Windows.Storage,ContentType=WindowsRuntime]
+$null=[Windows.Media.Ocr.OcrEngine,Windows.Foundation,ContentType=WindowsRuntime]
+$null=[Windows.Graphics.Imaging.BitmapDecoder,Windows.Graphics,ContentType=WindowsRuntime]
+$asTask=([System.WindowsRuntimeSystemExtensions].GetMethods()|?{$_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'})[0]
+function Wait-Op($op,$type){$t=$asTask.MakeGenericMethod($type).Invoke($null,@($op));$t.Wait(-1)|Out-Null;$t.Result}
+$f=Wait-Op ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:MYBRAKE_FILE)) ([Windows.Storage.StorageFile])
+$s=Wait-Op ($f.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$d=Wait-Op ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($s)) ([Windows.Graphics.Imaging.BitmapDecoder])
+$b=Wait-Op ($d.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$e=[Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if(-not $e){[Console]::Error.WriteLine('No text-reading language is installed in Windows');exit 2}
+$r=Wait-Op ($e.RecognizeAsync($b)) ([Windows.Media.Ocr.OcrResult])
+$n=0
+foreach($l in $r.Lines){$n++;foreach($w in $l.Words){$q=$w.BoundingRect;"$n`t$([int]$q.X)`t$([int]$q.Y)`t$([int]$q.Width)`t$([int]$q.Height)`t$($w.Text)"}}
+"#;
+
+/// Reads the words on the frozen screenshot with Windows' built-in text reader. Nothing leaves the PC.
+#[tauri::command]
+async fn shot_ocr() -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        // -EncodedCommand (UTF-16LE base64) so the script's quotes survive the Windows command line unchanged
+        let utf16: Vec<u8> = OCR_PS.encode_utf16().flat_map(|c| c.to_le_bytes()).collect();
+        let enc = base64::engine::general_purpose::STANDARD.encode(utf16);
+        let out = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-EncodedCommand", &enc])
+            .env("MYBRAKE_FILE", std::env::temp_dir().join("mybrake-shot.bmp"))
+            .stdin(Stdio::null()).creation_flags(NO_WINDOW)
+            .output().map_err(|e| e.to_string())?;
+        if out.status.success() { return Ok(String::from_utf8_lossy(&out.stdout).into_owned()); }
+        let err = String::from_utf8_lossy(&out.stderr);
+        Err(if err.contains("language") { "No text-reading language is installed in Windows".into() } else { "Could not read the text".into() })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -724,7 +767,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update, extract_frames, preview_frame, reveal,
-            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_shortcut, shot_info, shot_close, shot_show, shot_bytes, shot_save, shot_copy, copy_color, set_background, set_autostart])
+            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_shortcut, shot_info, shot_close, shot_show, shot_bytes, shot_save, shot_copy, copy_text, shot_ocr, set_background, set_autostart])
         .build(tauri::generate_context!())
         .expect("failed to start MyBrake")
         .run(|app, e| {

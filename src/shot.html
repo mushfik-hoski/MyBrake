@@ -73,6 +73,8 @@
     <button data-t="arrow" title="Arrow" aria-label="Arrow" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19L19 5M10 5h9v9"/></svg></button>
     <button data-t="txt" title="Text" aria-label="Text" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 6h14M12 6v13M9 19h6"/></svg></button>
     <button data-t="blur" title="Blur" aria-label="Blur" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M4 9h16M4 14h16" stroke-dasharray="2 2"/></svg></button>
+    <button id="priv" title="Hide private info (emails, passwords, numbers)" aria-label="Hide private info"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/><path d="M9 12l2 2 4-4"/></svg></button>
+    <button id="ocr" title="Copy the text in the picture" aria-label="Copy text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7V4h3M17 4h3v3M20 17v3h-3M7 20H4v-3M8 9h8M12 9v7"/></svg></button>
     <button id="colBtn" title="Colour" aria-label="Colour"><span class="cdot" id="cdot"></span></button>
     <span id="swatches" hidden></span>
     <button id="undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 010 8h-3"/></svg></button>
@@ -115,13 +117,15 @@ addEventListener('keydown', e => {
   if (e.key === 'Enter' && !edit && !sel0) crop(0, 0, innerWidth, innerHeight);
   if (e.ctrlKey && e.key.toLowerCase() === 'z' && edit) { e.preventDefault(); items.pop(); draw(); }
 });
+let noteT = 0;
+function note(m, ms) { toast(m); clearTimeout(noteT); noteT = setTimeout(() => { $('toast').style.display = 'none'; }, ms || 1400); }   // hides itself, the editor stays open
 function toast(m, ms) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; if (ms) setTimeout(close, ms); }
 
 /* ---------- 1. the whole screen, pick a box ---------- */
-let picking = false, pcv = null, sel0 = null, shotImg = $('bg'), edit = false, rect = null, cs = 1, hov = null, winList = [], org = [0, 0], shown = 0;
+let picking = false, pcv = null, sel0 = null, shotImg = $('bg'), edit = false, rect = null, src = null, ocrP = null, cs = 1, hov = null, winList = [], org = [0, 0], shown = 0;
 const hexA = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 function reset() {   // the window is reused, so every screenshot starts from a clean page
-  items = []; cur = null; base = null; edit = false; rect = null; sel0 = null; hov = null; picking = false; pcv = null; $('loupe').style.display = 'none';
+  items = []; cur = null; base = null; edit = false; rect = null; ocrP = null; sel0 = null; hov = null; picking = false; pcv = null; $('loupe').style.display = 'none';
   S.tool = 'pen'; S.beauty = false;
   document.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', x.dataset.t === 'pen'));
   $('bt').setAttribute('aria-pressed', false); $('panel').classList.remove('on'); $('opts').classList.remove('on'); $('swatches').hidden = true;
@@ -178,13 +182,28 @@ function pickMove(e) {
   const p = pixelAt(e), lc = $('lc').getContext('2d'), lp = $('loupe');
   lc.imageSmoothingEnabled = false; lc.clearRect(0, 0, 132, 132); lc.drawImage(pcv, p.x - 5, p.y - 5, 11, 11, 0, 0, 132, 132);
   lc.strokeStyle = '#fff'; lc.lineWidth = 2; lc.strokeRect(60, 60, 12, 12); lc.strokeStyle = '#000'; lc.lineWidth = 1; lc.strokeRect(58.5, 58.5, 15, 15);
-  $('lx').textContent = p.hex.toUpperCase();
+  $('lx').textContent = p.hex.toUpperCase() + ' · ' + colourName(p.hex);
   Object.assign(lp.style, { display: 'block', left: Math.min(e.clientX + 24, innerWidth - 150) + 'px', top: Math.min(e.clientY + 24, innerHeight - 180) + 'px' });
 }
 async function pickClick(e) {
   const hexv = pixelAt(e).hex.toUpperCase();
-  try { await navigator.clipboard.writeText(hexv); } catch (err) { try { await inv('copy_color', { hex: hexv }); } catch (e2) { return toast('Colour is ' + hexv + ' (could not copy)', 1800); } }
-  toast('Copied ' + hexv, 1100);
+  const name = colourName(hexv);
+  try { await copyText(hexv); } catch (e2) { return toast(`Colour is ${hexv} · ${name} (could not copy)`, 1800); }
+  toast(`Copied ${hexv} · ${name}`, 1400);
+}
+const copyText = async s => { try { await navigator.clipboard.writeText(s); } catch (e) { await inv('copy_text', { text: s }); } };
+// a plain-words name for a colour, from its hue, lightness and strength (built-in rules, no internet)
+function colourName(hex) {
+  const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
+  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
+  let h = d === 0 ? 0 : mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60;
+  const cap = t => t[0].toUpperCase() + t.slice(1);
+  if (s < .12 || d < .06) return l < .08 ? 'Black' : l > .95 ? 'White' : cap(l < .3 ? 'dark grey' : l < .6 ? 'grey' : 'light grey');
+  if (h >= 15 && h < 45 && l < .45) return cap((l < .22 ? 'dark ' : '') + 'brown');
+  const hue = [[10,'red'],[22,'red-orange'],[40,'orange'],[50,'amber'],[66,'yellow'],[85,'lime'],[150,'green'],[175,'teal'],[192,'cyan'],[215,'sky blue'],[245,'blue'],[265,'indigo'],[290,'purple'],[320,'magenta'],[345,'pink'],[361,'red']].find(q => h < q[0])[1];
+  const tone = l < .2 ? 'very dark ' : l < .35 ? 'dark ' : l > .88 ? 'pale ' : l > .7 ? (s < .6 ? 'soft ' : 'light ') : s < .35 ? 'dusty ' : s > .85 && l > .42 && l < .62 ? 'bright ' : '';
+  return cap(tone + hue);
 }
 
 // hover a window to outline it; click once to capture just that window
@@ -201,7 +220,7 @@ function crop(l, t, w, h, quiet) {
   const sx = Math.round(l * kx()), sy = Math.round(t * ky()), sw = Math.max(1, Math.round(w * kx())), sh = Math.max(1, Math.round(h * ky()));
   base = document.createElement('canvas'); base.width = sw; base.height = sh;
   base.getContext('2d').drawImage(shotImg, sx, sy, sw, sh, 0, 0, sw, sh);   // plain copy of the real pixels
-  edit = true; rect = { l, t, w, h }; $('hov').style.display = 'none';
+  edit = true; rect = { l, t, w, h }; src = { sx, sy, sw, sh }; $('hov').style.display = 'none';
   $('dim').style.display = $('hint').style.display = $('dimTxt').style.display = 'none';
   Object.assign($('sel').style, { display: 'block', left: l + 'px', top: t + 'px', width: w + 'px', height: h + 'px' });
   $('ed').style.display = 'block';
@@ -292,6 +311,63 @@ $('swatches').onclick = e => {
 };
 $('colIn').oninput = () => { S.color = $('colIn').value; $('cdot').style.background = S.color; document.querySelectorAll('#swatches .cs').forEach(x => x.classList.remove('on')); draw(); };
 $('undo').onclick = () => { items.pop(); draw(); };
+
+/* ---------- 3b. reading text (Windows' own reader, on this PC) ---------- */
+// lines of words inside the picked box, in picture pixels: [[{t,x,y,w,h}, ...], ...]
+async function readLines() {
+  if (!ocrP) { ocrP = inv('shot_ocr'); ocrP.catch(() => { ocrP = null; }); }
+  return parseOcr(await ocrP, src);
+}
+function parseOcr(out, b) {
+  const lines = [];
+  for (const row of out.split(/\r?\n/)) {
+    const [n, x, y, w, h, ...t] = row.split('\t'); if (!t.length) continue;
+    const q = { t: t.join('\t'), x: +x - b.sx, y: +y - b.sy, w: +w, h: +h }, cx = q.x + q.w / 2, cy = q.y + q.h / 2;
+    if (cx < 0 || cy < 0 || cx > b.sw || cy > b.sh) continue;   // only words inside the box
+    (lines[+n] = lines[+n] || []).push(q);
+  }
+  return lines.filter(Boolean);
+}
+// words that look private: emails, values after "password:" and similar, long keys, and numbers with 7+ digits
+function privateRuns(line) {
+  const runs = [], digits = s => (s.match(/\d/g) || []).length, isNum = s => /^[+(]?[\d()\-./]+[,.]?$/.test(s);
+  const label = /^(password|passwd|pwd|pass|passcode|pin|otp|code|token|secret|key|apikey)s?[:=]?$/i;
+  for (let i = 0; i < line.length; i++) {
+    const w = line[i].t;
+    if (/[^\s@]+@[^\s@]+\.[a-z]{2,}/i.test(w) || /^(password|passwd|pwd|pin|token|secret|key)[:=]\S+/i.test(w)
+      || (w.length >= 16 && /[a-z]/i.test(w) && /\d/.test(w) && !/^https?:/i.test(w))) { runs.push([i, i]); continue; }
+    if (label.test(w) && i + 1 < line.length) { runs.push([i + 1, i + 1]); i++; continue; }
+    if (isNum(w) && !/^\d{1,4}[-/.]\d{1,2}[-/.]\d{1,4}$/.test(w)) {   // dates stay visible
+      let j = i; while (j + 1 < line.length && isNum(line[j + 1].t)) j++;
+      if (line.slice(i, j + 1).reduce((a, q) => a + digits(q.t), 0) >= 7) runs.push([i, j]);
+      i = j;
+    }
+  }
+  return runs;
+}
+$('ocr').onclick = async () => {
+  toast('Reading the text…');
+  try {
+    const lines = await readLines();
+    if (!lines.length) return note('No text found in the picture');
+    await copyText(lines.map(l => l.map(q => q.t).join(' ')).join('\n'));
+    note(`Copied ${lines.length} line${lines.length > 1 ? 's' : ''} of text`);
+  } catch (e) { note('Could not read the text: ' + e, 3000); }
+};
+$('priv').onclick = async () => {
+  toast('Looking for private info…');
+  try {
+    let n = 0; const pad = 3 * u;
+    for (const line of await readLines()) for (const [a, b] of privateRuns(line)) {
+      const ws = line.slice(a, b + 1), x = Math.min(...ws.map(q => q.x)) - pad, y = Math.min(...ws.map(q => q.y)) - pad;
+      items.push({ t: 'blur', x, y, w: Math.max(...ws.map(q => q.x + q.w)) + pad - x, h: Math.max(...ws.map(q => q.y + q.h)) + pad - y }); n++;
+    }
+    draw();
+    if (!n) return note('Nothing private found');
+    await copyPng().catch(() => {});   // the clipboard gets the hidden version too
+    note(`Hid ${n} private item${n > 1 ? 's' : ''} · Undo brings them back`, 2000);
+  } catch (e) { note('Could not read the text: ' + e, 3000); }
+};
 $('bt').onclick = () => { S.beauty = !S.beauty; $('bt').setAttribute('aria-pressed', S.beauty); $('panel').classList.toggle('on', S.beauty); draw(); };
 $('close').onclick = close;
 $('sw').innerHTML = GRADS.map((g, i) => `<button data-i="${i}" style="background:linear-gradient(135deg,${g[0]},${g[1]})" aria-label="Background ${i + 1}" aria-pressed="${i === 0}"></button>`).join('') + '<button class="own" id="own">Your image…</button>';
