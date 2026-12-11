@@ -8,27 +8,27 @@
   button,input,select{font:inherit;color:inherit}
   #bg{position:fixed;left:0;top:0;width:100vw;height:100vh;display:block}
   #dim{position:fixed;inset:0;background:rgba(0,0,0,.42);cursor:crosshair;touch-action:none}
-  #sel{position:fixed;display:none;border:2px solid #0a6cff;box-shadow:0 0 0 99999px rgba(0,0,0,.42);pointer-events:none}
+  #sel{position:fixed;display:none;border:1.5px solid #4d8dff;box-shadow:0 0 0 99999px rgba(0,0,0,.42);pointer-events:none}
   #sel span{position:absolute;left:0;top:-28px;background:#111;color:#fff;font-size:12px;padding:3px 8px;border-radius:8px;white-space:nowrap}
   [hidden]{display:none!important}
-  #hov{position:fixed;display:none;border:2px solid #0a6cff;background:rgba(10,108,255,.16);pointer-events:none}
+  #hov{position:fixed;display:none;border:1.5px solid #4d8dff;background:rgba(77,141,255,.12);pointer-events:none}
   #hint{position:fixed;left:50%;top:18px;transform:translateX(-50%);background:rgba(20,20,24,.88);border-radius:999px;padding:6px 8px 6px 16px;font-size:13px;display:flex;align-items:center;gap:12px;white-space:nowrap}
   #hint button.alt{background:#3a3a42}
   #loupe{position:fixed;display:none;pointer-events:none;z-index:5;text-align:center}
   #loupe canvas{width:132px;height:132px;border-radius:50%;border:3px solid #fff;box-shadow:0 6px 20px rgba(0,0,0,.5);display:block;image-rendering:pixelated}
   #loupe b{display:inline-block;margin-top:6px;background:#111;color:#fff;font:600 13px/1 ui-monospace,Consolas,monospace;padding:5px 9px;border-radius:8px}
   .tb .own{background:conic-gradient(#ff3b30,#ffcc00,#34c759,#0a84ff,#bf5af2,#ff3b30)}
-  #hint button{border:0;border-radius:999px;padding:7px 14px;cursor:pointer;font-weight:600;background:linear-gradient(180deg,#5aa9ff,#0a6cff);color:#fff}
+  #hint button{border:0;border-radius:999px;padding:7px 14px;cursor:pointer;font-weight:600;background:#4d8dff;color:#fff}
   #ed{position:fixed;inset:0;display:none;pointer-events:none}
   #ed>*{pointer-events:auto}
-  .tb{position:fixed;z-index:3;display:flex;gap:2px;align-items:center;background:rgba(28,28,32,.8);backdrop-filter:blur(18px) saturate(1.4);border-radius:14px;padding:4px;box-shadow:0 8px 26px rgba(0,0,0,.4),0 0 0 1px rgba(255,255,255,.08)}
-  .tb button{border:0;background:none;border-radius:10px;width:36px;height:36px;padding:0;display:grid;place-items:center;cursor:pointer;color:#d8d8e0}
+  .tb{position:fixed;z-index:3;display:flex;gap:2px;align-items:center;background:rgba(25,25,27,.92);backdrop-filter:blur(16px);border-radius:12px;padding:4px;box-shadow:0 8px 26px rgba(0,0,0,.4),0 0 0 1px rgba(255,255,255,.08)}
+  .tb button{border:0;background:none;border-radius:8px;width:36px;height:36px;padding:0;display:grid;place-items:center;cursor:pointer;color:#d8d8e0}
   .tb button:hover{background:rgba(255,255,255,.12)}
-  .tb svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;display:block}
-  .tb button[aria-pressed=true]{background:#fff;color:#111}
+  .tb svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;display:block}
+  .tb button[aria-pressed=true]{background:#2e2e31;color:#fff;box-shadow:inset 0 1px 0 rgba(255,255,255,.08)}
   .tb .beauty{width:auto;padding:0 13px;font-weight:600;font-size:14px}
-  .tb .beauty[aria-pressed=true]{background:linear-gradient(180deg,#5aa9ff,#0a6cff);color:#fff}
-  .tb .primary{background:linear-gradient(180deg,#5aa9ff,#0a6cff);color:#fff}
+  .tb .beauty[aria-pressed=true]{background:#ededed;color:#141415}
+  .tb .primary{background:#ededed;color:#141415}
   .cdot{width:18px;height:18px;border-radius:50%;background:#ff3b30;box-shadow:0 0 0 2px rgba(255,255,255,.85);display:block}
   #swatches{display:flex;gap:4px;align-items:center;padding:0 4px}
   .tb .cs{width:22px;height:22px;border-radius:50%;padding:0}
@@ -38,17 +38,10 @@
   #opts{width:auto;min-width:300px}
   .panel select{background:#33333a;border:0;border-radius:10px;padding:7px 8px;color:#f2f2f4;cursor:pointer}
   .szt{color:#9a9aa3;font-size:12px;white-space:nowrap}
-  .prow{display:flex;align-items:center;gap:12px}
-  .prow label{width:82px;color:#9a9aa3;font-size:13px}
-  .prow input[type=range]{flex:1;accent-color:#0a6cff}
-  .sw{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
-  .sw button{width:28px;height:28px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
-  .sw button[aria-pressed=true]{border-color:#fff}
-  .sw .own{width:auto;border-radius:999px;padding:0 12px;background:#33333a;font-size:13px;border:0}
   .panel.on{display:flex}
   .prow{display:flex;align-items:center;gap:12px}
   .prow label{width:82px;color:#9a9aa3;font-size:13px}
-  .prow input[type=range]{flex:1;accent-color:#0a6cff}
+  .prow input[type=range]{flex:1;accent-color:#4d8dff}
   .sw{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
   .sw button{width:28px;height:28px;border-radius:50%;border:2px solid transparent;cursor:pointer;padding:0}
   .sw button[aria-pressed=true]{border-color:#fff}
@@ -79,7 +72,7 @@
     <span id="swatches" hidden></span>
     <button id="undo" title="Undo (Ctrl+Z)" aria-label="Undo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7L4 12l5 5M4 12h10a6 6 0 010 8h-3"/></svg></button>
     <span class="div"></span>
-    <button class="beauty" id="bt" aria-pressed="false">✦ Beautify</button>
+    <button class="beauty" id="bt" aria-pressed="false">Beautify</button>
     <span class="div"></span>
     <button id="opt" title="Picture size and type" aria-label="Picture size and type"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h10M18 8h2M4 16h2M10 16h10"/><circle cx="16" cy="8" r="2"/><circle cx="8" cy="16" r="2"/></svg></button>
     <button id="copy" title="Copy" aria-label="Copy"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V6a2 2 0 012-2h9"/></svg></button>

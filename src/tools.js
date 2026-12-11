@@ -17,14 +17,16 @@ let media = null;   // the video / audio file for the video tools: {path, name, 
 let photo = null;   // the picture for the image tool
 let cur = 'convert', S = {}, active = 0, jobId = 0, prevTimer = 0;
 
+// one line-icon set, 24 grid, 1.5 stroke
+const ico = d => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
 const TOOLS = [
-  { id:'convert', i:'⇄', name:'Convert',          sub:'Any format to any format' },
-  { id:'hdr',     i:'☀', name:'HDR to SDR',       sub:'Fix washed-out HDR videos' },
-  { id:'trim',    i:'✂', name:'Trim / cut',       sub:'Keep just the part you want' },
-  { id:'audio',   i:'♪', name:'Audio extractor',  sub:'Pull the sound out of a video' },
-  { id:'size',    i:'⤓', name:'Target size',      sub:'Shrink a video to an exact size' },
-  { id:'image',   i:'▣', name:'Image compressor', sub:'Smaller photos, same look' },
-  { id:'shot',    i:'⌗', name:'Screenshot',       sub:'Shortcut, markup, Beautify' },
+  { id:'convert', i:ico('<path d="M4 8h13l-3-3M20 16H7l3 3"/>'), name:'Convert',          sub:'Any format to any format' },
+  { id:'hdr',     i:ico('<circle cx="12" cy="12" r="8"/><path d="M12 4v16" /><path d="M12 8h4M12 12h6M12 16h4"/>'), name:'HDR to SDR',       sub:'Fix washed-out HDR videos' },
+  { id:'trim',    i:ico('<circle cx="6" cy="6" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M8 7.5L20 18M8 16.5L20 6"/>'), name:'Trim / cut',       sub:'Keep just the part you want' },
+  { id:'audio',   i:ico('<path d="M4 10v4M8 6v12M12 3v18M16 8v8M20 11v2"/>'), name:'Audio extractor',  sub:'Pull the sound out of a video' },
+  { id:'size',    i:ico('<path d="M12 3v12M7 10l5 5 5-5M5 20h14"/>'), name:'Target size',      sub:'Shrink a video to an exact size' },
+  { id:'image',   i:ico('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-9 9"/>'), name:'Image compressor', sub:'Smaller photos, same look' },
+  { id:'shot',    i:ico('<path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/>'), name:'Screenshot',       sub:'Shortcut, markup, Beautify' },
 ];
 
 /* ---------- small building blocks ---------- */
