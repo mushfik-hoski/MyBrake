@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>MyBrake screenshot</title>
 <style>
-  html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#f2f2f4;font:400 15px/1.45 "Segoe UI Variable","Segoe UI",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+  html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#f2f2f4;font:400 15px/1.45 Bilmond,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
   button,input,select{font:inherit;color:inherit}
   #bg{position:fixed;left:0;top:0;width:100vw;height:100vh;display:block}
   #dim{position:fixed;inset:0;background:rgba(0,0,0,.42);cursor:crosshair;touch-action:none}
@@ -48,7 +48,7 @@
   .sw .own{width:auto;border-radius:999px;padding:0 12px;background:#33333a;font-size:13px;border:0}
   .box{position:fixed;z-index:2;overflow:hidden}
   #cv{display:block;width:100%;height:100%;cursor:crosshair;touch-action:none}
-  #txt{position:absolute;display:none;background:rgba(0,0,0,.35);border:1px dashed #fff;color:#ff3b30;font:700 20px "Segoe UI",sans-serif;padding:0 3px;outline:none;min-width:80px}
+  #txt{position:absolute;display:none;background:rgba(0,0,0,.35);border:1px dashed #fff;color:#ff3b30;font:600 20px Bilmond,"Segoe UI",sans-serif;padding:0 3px;outline:none;min-width:80px}
   #toast{position:fixed;left:50%;bottom:28px;transform:translateX(-50%);background:#26262b;border-radius:14px;padding:11px 18px;display:none;box-shadow:0 14px 34px rgba(0,0,0,.5)}
 </style>
 </head>
@@ -245,7 +245,7 @@ function item(ctx, it, k) {
     ctx.save(); ctx.beginPath(); ctx.rect(it.x, it.y, it.w, it.h); ctx.clip();
     ctx.filter = `blur(${Math.max(4, 11 * u * k)}px)`; ctx.drawImage(base, 0, 0); ctx.restore(); return;
   }
-  if (it.t === 'txt') { ctx.fillStyle = it.c; ctx.font = `700 ${22 * u}px "Segoe UI",sans-serif`; ctx.textBaseline = 'top'; ctx.fillText(it.s, it.x, it.y); return; }
+  if (it.t === 'txt') { ctx.fillStyle = it.c; ctx.font = `700 ${22 * u}px Bilmond,"Segoe UI",sans-serif`; ctx.textBaseline = 'top'; ctx.fillText(it.s, it.x, it.y); return; }
   ctx.beginPath();
   if (it.t === 'pen' || it.t === 'hi') {
     ctx.strokeStyle = it.t === 'pen' ? it.c : hexA(it.c === '#ff3b30' ? '#ffe14a' : it.c, .5); ctx.lineWidth = (it.t === 'pen' ? 3.5 : 20) * u;
