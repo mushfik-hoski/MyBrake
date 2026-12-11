@@ -323,12 +323,13 @@ const VIEWS = {
     const on = k => lsGet(k) === '1';
     return { title:'Screenshot', sub:'A quiet shortcut that works from anywhere. No window to open.', file:null,
       html: () => row('Shortcut', 'Press it, then drag a box around what you want', `<span class="t-keys" id="tKeys"><span>Win</span><span>C</span></span>`) +
+        row('Colour picker', 'Press it, then click any pixel to copy its colour', `<span class="t-keys" id="tPick"><span>Alt</span><span>C</span></span>`) +
         row('Keep MyBrake in the tray', 'Closing the window hides MyBrake instead of quitting, so the shortcut keeps working. Quit from the tray icon.', sw('bg', lsGet('bg') !== '0')) +
         row('Start with Windows', 'Starts hidden in the tray when you sign in', sw('auto', on('auto'))) +
         `<div class="t-est"><span class="t-pill">Plain, sharp PNG by default</span><span class="t-pill">Saved in <b>Pictures\\MyBrake</b> and copied</span><span class="t-pill">Beautify, markup and blur are in the editor</span></div>` +
         `<button class="t-go" id="tShot">Take a screenshot now</button><div class="t-msg" id="tMsg"></div>`,
       bind() {
-        if (api) api.invoke('shot_shortcut').then(k => { q('#tKeys').innerHTML = k.split('+').map(x => `<span>${x}</span>`).join(''); }).catch(() => {});   // shows the shortcut that is really active
+        if (api) api.invoke('shot_shortcut').then(k => { q('#tKeys').innerHTML = k.shot.split('+').map(x => `<span>${x}</span>`).join(''); if (!k.pick) q('#tPick').textContent = 'Not available (another app uses Alt+C)'; }).catch(() => {});   // shows the shortcut that is really active
         q('#bg').onclick = e => { const v = flip(e.currentTarget); lsSet('bg', v ? '1' : '0'); if (api) api.invoke('set_background', { on: v }); };
         q('#auto').onclick = async e => { const b = e.currentTarget, v = flip(b); lsSet('auto', v ? '1' : '0');
           if (api) try { await api.invoke('set_autostart', { on: v }); } catch (err) { b.setAttribute('aria-checked', !v); setMsg(String(err), false); } };

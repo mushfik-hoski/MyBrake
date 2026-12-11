@@ -7,18 +7,17 @@
   html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#f2f2f4;font:400 15px/1.45 Bilmond,"Segoe UI Variable","Segoe UI",system-ui,sans-serif;user-select:none;-webkit-user-select:none}
   button,input,select{font:inherit;color:inherit}
   #bg{position:fixed;left:0;top:0;width:100vw;height:100vh;display:block}
-  #dim{position:fixed;inset:0;background:rgba(0,0,0,.42);cursor:crosshair;touch-action:none}
-  #sel{position:fixed;display:none;border:1.5px solid #4d8dff;box-shadow:0 0 0 99999px rgba(0,0,0,.42);pointer-events:none}
+  #dim{position:fixed;inset:0;background:rgba(0,0,0,.16);cursor:crosshair;touch-action:none}
+  #sel{position:fixed;display:none;border:1.5px solid rgba(255,255,255,.9);box-shadow:0 0 0 99999px rgba(0,0,0,.28);pointer-events:none}
   #sel span{position:absolute;left:0;top:-28px;background:#111;color:#fff;font-size:12px;padding:3px 8px;border-radius:8px;white-space:nowrap}
   [hidden]{display:none!important}
-  #hov{position:fixed;display:none;border:1.5px solid #4d8dff;background:rgba(77,141,255,.12);pointer-events:none}
-  #hint{position:fixed;left:50%;top:18px;transform:translateX(-50%);background:rgba(20,20,24,.88);border-radius:999px;padding:6px 8px 6px 16px;font-size:13px;display:flex;align-items:center;gap:12px;white-space:nowrap}
-  #hint button.alt{background:#3a3a42}
+  #hov{position:fixed;display:none;border:1.5px solid rgba(255,255,255,.9);background:rgba(255,255,255,.05);pointer-events:none}
+  #hint{position:fixed;left:50%;top:16px;transform:translateX(-50%);display:flex}
   #loupe{position:fixed;display:none;pointer-events:none;z-index:5;text-align:center}
   #loupe canvas{width:132px;height:132px;border-radius:50%;border:3px solid #fff;box-shadow:0 6px 20px rgba(0,0,0,.5);display:block;image-rendering:pixelated}
   #loupe b{display:inline-block;margin-top:6px;background:#111;color:#fff;font:600 13px/1 ui-monospace,Consolas,monospace;padding:5px 9px;border-radius:8px}
   .tb .own{background:conic-gradient(#ff3b30,#ffcc00,#34c759,#0a84ff,#bf5af2,#ff3b30)}
-  #hint button{border:0;border-radius:999px;padding:7px 14px;cursor:pointer;font-weight:600;background:#4d8dff;color:#fff}
+  #hint button{border:0;border-radius:10px;height:36px;padding:0 16px;cursor:pointer;font-weight:500;font-size:13px;background:rgba(25,25,27,.92);color:#ededed;box-shadow:0 8px 24px rgba(0,0,0,.4),0 0 0 1px rgba(255,255,255,.1)}#hint button:hover{background:#2e2e31}
   #ed{position:fixed;inset:0;display:none;pointer-events:none}
   #ed>*{pointer-events:auto}
   .tb{position:fixed;z-index:3;display:flex;gap:2px;align-items:center;background:rgba(25,25,27,.92);backdrop-filter:blur(16px);border-radius:12px;padding:4px;box-shadow:0 8px 26px rgba(0,0,0,.4),0 0 0 1px rgba(255,255,255,.08)}
@@ -55,7 +54,7 @@
 <body>
 <img id="bg" alt="">
 <div id="dim"></div><div id="hov"></div><div id="loupe"><canvas id="lc" width="132" height="132"></canvas><b id="lx">#------</b></div><div id="sel"><span id="dimTxt"></span></div>
-<div id="hint"><span>Drag a box, or click a window &nbsp;·&nbsp; Enter = edit the whole screen &nbsp;·&nbsp; Esc = cancel</span><button class="alt" id="pick" title="Copy the colour of any pixel (C)">Pick a colour</button><button id="whole">Whole screen: save now</button></div>
+<div id="hint"><button id="whole" title="Save and copy the whole screen">Whole screen</button></div>
 
 <div id="ed">
   <div class="tb" id="tb" role="toolbar" aria-label="Markup tools">
@@ -130,6 +129,7 @@ async function begin() {
   const info = await inv('shot_info');
   if (!info || info.id === shown) return;   // nothing new
   shown = info.id; reset(); winList = info.windows || []; org = [info.x, info.y];
+  if (info.pick) togglePick();   // Alt+C: straight to the colour picker
   const old = shotImg.src;
   // bytes come through the app (not a file link), so the picture is same-origin and the canvas can be exported
   shotImg.src = URL.createObjectURL(new Blob([await inv('shot_bytes')], { type: 'image/bmp' }));
@@ -168,9 +168,8 @@ function pixelAt(e) {
 function togglePick() {
   picking = !picking;
   $('hint').style.display = picking ? 'none' : 'flex'; $('hov').style.display = 'none'; hov = null;
-  $('loupe').style.display = 'none'; $('dim').style.cursor = picking ? 'crosshair' : '';
+  $('loupe').style.display = 'none'; $('dim').style.cursor = picking ? 'crosshair' : ''; $('dim').style.background = picking ? 'none' : '';
 }
-$('pick').onclick = togglePick;
 function pickMove(e) {
   const p = pixelAt(e), lc = $('lc').getContext('2d'), lp = $('loupe');
   lc.imageSmoothingEnabled = false; lc.clearRect(0, 0, 132, 132); lc.drawImage(pcv, p.x - 5, p.y - 5, 11, 11, 0, 0, 132, 132);
