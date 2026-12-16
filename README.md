@@ -25,9 +25,14 @@ ffmpeg source: https://ffmpeg.org/download.html and https://github.com/GyanD/cod
 ## Tools (Tools button in the app)
 
 Convert any format, HDR to SDR, trim / cut, audio extractor, target-size compressor and image compressor. Each one runs
-the bundled ffmpeg (`src/tools.js` builds the arguments, `ffmpeg_run` in `src-tauri/src/main.rs` runs them). Output never
+the bundled ffmpeg (`src-tauri/src/jobs.rs` builds the arguments, `run_passes` in `main.rs` runs them). Output never
 overwrites a file: it is saved next to the original as `name_converted.mp4`, `name_cut.mp4`, and so on. CI runs every
-command on test files before a release is published.
+tool on test files through the built app (`tests/tools.test.js`) before a release is published.
+
+## AI mode
+
+`mybrake.exe --mcp` is a local MCP server (stdin/stdout, no window, no network; `src-tauri/src/mcp.rs`) that lets Codex, Claude
+Code and Claude Desktop use the same tools. The text to paste into each app is in Tools > Connect to AI.
 
 ## Screenshot shortcut
 

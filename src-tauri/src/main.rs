@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod jobs;
+mod mcp;
 mod shot;
 
 use base64::Engine;
@@ -339,29 +341,28 @@ fn parse_info(t: &str) -> Value {
 }
 
 /// Duration, size, codecs and HDR flag of a video, audio or picture file (read with ffmpeg).
+fn media_info(ffmpeg: &Path, path: &str) -> Result<Value, String> {
+    let out = Command::new(ffmpeg)
+        .args(["-hide_banner", "-nostdin", "-i", path])
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).creation_flags(NO_WINDOW)
+        .output().map_err(|e| e.to_string())?;
+    let mut info = parse_info(&String::from_utf8_lossy(&out.stderr));
+    if !info["hasVideo"].as_bool().unwrap_or(false) && !info["hasAudio"].as_bool().unwrap_or(false) {
+        return Err("MyBrake cannot read this file".to_string());
+    }
+    info["size"] = json!(std::fs::metadata(path).map(|m| m.len()).unwrap_or(0));
+    Ok(info)
+}
+
 #[tauri::command]
 async fn ffmpeg_info(app: AppHandle, path: String) -> Result<Value, String> {
     let ffmpeg = ffmpeg_exe(&app)?;
-    tauri::async_runtime::spawn_blocking(move || {
-        let out = Command::new(ffmpeg)
-            .args(["-hide_banner", "-nostdin", "-i", &path])
-            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).creation_flags(NO_WINDOW)
-            .output().map_err(|e| e.to_string())?;
-        let mut info = parse_info(&String::from_utf8_lossy(&out.stderr));
-        if !info["hasVideo"].as_bool().unwrap_or(false) && !info["hasAudio"].as_bool().unwrap_or(false) {
-            return Err("MyBrake cannot read this file".to_string());
-        }
-        info["size"] = json!(std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0));
-        Ok(info)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || media_info(&ffmpeg, &path)).await.map_err(|e| e.to_string())?
 }
 
 /// A free output name next to the input: `<name><suffix>.<ext>`, `<name><suffix> (2).<ext>`, ... Never overwrites.
-#[tauri::command]
-fn out_path(input: String, suffix: String, ext: String) -> String {
-    let p = Path::new(&input);
+fn out_path(input: &str, suffix: &str, ext: &str) -> String {
+    let p = Path::new(input);
     let dir = p.parent().map(|d| d.to_path_buf()).unwrap_or_default();
     let stem = p.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "output".into());
     let ext = format!(".{}", ext.trim_start_matches('.'));
@@ -369,74 +370,104 @@ fn out_path(input: String, suffix: String, ext: String) -> String {
 }
 
 /// Runs ffmpeg once per entry in `passes` (two entries = two-pass encode). `{TMP}` in an argument becomes a
-/// temp log path. Sends `tool-progress` {id, pct}. Removes the output file if the job fails or is cancelled.
+/// temp log path. Removes the output file if the job fails or is cancelled.
+fn run_passes(ffmpeg: &Path, tool: &Tool, passes: &[Vec<String>], out: &str, duration: f64, progress: &dyn Fn(f64)) -> Result<(), String> {
+    // take the name first, so two MyBrakes (the window and the AI mode) can never write to the same file
+    std::fs::OpenOptions::new().write(true).create_new(true).open(out).map_err(|e| match e.kind() {
+        std::io::ErrorKind::AlreadyExists => "The output file already exists".to_string(),
+        _ => format!("Cannot save in this folder: {e}"),
+    })?;
+    let log_name = format!("mybrake-pass-{}-", std::process::id());
+    let log = std::env::temp_dir().join(&log_name).to_string_lossy().into_owned();
+    let n = passes.len().max(1) as f64;
+    let mut failure: Option<String> = None;
+    for (i, pass) in passes.iter().enumerate() {
+        if tool.cancelled.load(Ordering::SeqCst) { break; }
+        let args: Vec<String> = pass.iter().map(|a| if a == "{TMP}" { log.clone() } else { a.clone() }).collect();
+        let spawned = Command::new(ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1", "-nostats"])
+            .args(&args)
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(NO_WINDOW)
+            .spawn();
+        let mut child = match spawned { Ok(c) => c, Err(e) => { failure = Some(e.to_string()); break } };
+        let stdout = child.stdout.take().unwrap();
+        let mut stderr = child.stderr.take().unwrap();
+        let child = Arc::new(Mutex::new(child));
+        *tool.child.lock().unwrap() = Some(child.clone());
+        if tool.cancelled.load(Ordering::SeqCst) { stop_tool(tool); } // cancelled while ffmpeg was starting
+        let err_thread = std::thread::spawn(move || { let mut s = String::new(); let _ = stderr.read_to_string(&mut s); s });
+        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+            if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.trim().parse::<f64>().ok()) {
+                if duration > 0.0 {
+                    progress((i as f64 + (us / 1e6 / duration).clamp(0.0, 1.0)) / n * 100.0);
+                }
+            }
+        }
+        let ok = child.lock().unwrap().wait().map(|s| s.success()).unwrap_or(false);
+        *tool.child.lock().unwrap() = None;
+        let err = err_thread.join().unwrap_or_default();
+        if !ok {
+            failure = Some(err.lines().last().filter(|l| !l.is_empty()).unwrap_or("ffmpeg stopped").to_string());
+            break;
+        }
+    }
+    // only the pass-log files this job made
+    if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
+        for e in rd.flatten() {
+            if e.file_name().to_string_lossy().starts_with(&log_name) { let _ = std::fs::remove_file(e.path()); }
+        }
+    }
+    let wrote = std::fs::metadata(out).map(|m| m.len() > 0).unwrap_or(false);
+    if tool.cancelled.load(Ordering::SeqCst) {
+        let _ = std::fs::remove_file(out);
+        return Err("Cancelled".to_string());
+    }
+    if failure.is_some() || !wrote {
+        let _ = std::fs::remove_file(out); // the half-written file of this job (the name was free)
+        return Err(failure.unwrap_or_else(|| "No file was made".to_string()));
+    }
+    Ok(())
+}
+
+/// Runs one tool on one file and returns the new file's path. The next attempt only runs if the one before failed.
+fn run_tool(ffmpeg: &Path, tool: &Tool, kind: &str, input: &str, opts: &Value, progress: &dyn Fn(f64)) -> Result<String, String> {
+    let job = jobs::plan(kind, input, opts, &media_info(ffmpeg, input)?)?;
+    let mut result = Err("Nothing to do".to_string());
+    for passes in &job.attempts {
+        result = run_passes(ffmpeg, tool, passes, &job.out, job.duration, progress);
+        if result.is_ok() || tool.cancelled.load(Ordering::SeqCst) { break; }
+    }
+    result.map(|_| job.out)
+}
+
+/// A job from the Tools window. Sends `tool-progress` {id, pct} and returns the new file's path.
 #[tauri::command]
-async fn ffmpeg_run(app: AppHandle, id: u64, passes: Vec<Vec<String>>, out: String, duration: f64) -> Result<(), String> {
+async fn ffmpeg_run(app: AppHandle, id: u64, kind: String, input: String, opts: Value) -> Result<String, String> {
     let ffmpeg = ffmpeg_exe(&app)?;
-    if Path::new(&out).exists() { return Err("The output file already exists".into()); }
     tauri::async_runtime::spawn_blocking(move || {
         let tool = app.state::<Tool>();
         if tool.child.lock().unwrap().is_some() { return Err("Another tool is already running".to_string()); }
         tool.cancelled.store(false, Ordering::SeqCst);
-        let log = std::env::temp_dir().join("mybrake-pass").to_string_lossy().into_owned();
-        let n = passes.len().max(1) as f64;
-        let mut failure: Option<String> = None;
-        for (i, pass) in passes.iter().enumerate() {
-            let args: Vec<String> = pass.iter().map(|a| a.replace("{TMP}", &log)).collect();
-            let spawned = Command::new(&ffmpeg)
-                .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1", "-nostats"])
-                .args(&args)
-                .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).creation_flags(NO_WINDOW)
-                .spawn();
-            let mut child = match spawned { Ok(c) => c, Err(e) => { failure = Some(e.to_string()); break } };
-            let stdout = child.stdout.take().unwrap();
-            let mut stderr = child.stderr.take().unwrap();
-            let child = Arc::new(Mutex::new(child));
-            *tool.child.lock().unwrap() = Some(child.clone());
-            let err_thread = std::thread::spawn(move || { let mut s = String::new(); let _ = stderr.read_to_string(&mut s); s });
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                if let Some(us) = line.strip_prefix("out_time_us=").and_then(|v| v.trim().parse::<f64>().ok()) {
-                    if duration > 0.0 {
-                        let pct = (i as f64 + (us / 1e6 / duration).clamp(0.0, 1.0)) / n * 100.0;
-                        let _ = app.emit("tool-progress", json!({ "id": id, "pct": pct }));
-                    }
-                }
-            }
-            let ok = child.lock().unwrap().wait().map(|s| s.success()).unwrap_or(false);
-            *tool.child.lock().unwrap() = None;
-            let err = err_thread.join().unwrap_or_default();
-            if !ok {
-                failure = Some(err.lines().last().filter(|l| !l.is_empty()).unwrap_or("ffmpeg stopped").to_string());
-                break;
-            }
-        }
-        // only the pass-log files this job made
-        if let Ok(rd) = std::fs::read_dir(std::env::temp_dir()) {
-            for e in rd.flatten() {
-                if e.file_name().to_string_lossy().starts_with("mybrake-pass") { let _ = std::fs::remove_file(e.path()); }
-            }
-        }
-        let wrote = std::fs::metadata(&out).map(|m| m.len() > 0).unwrap_or(false);
-        if tool.cancelled.load(Ordering::SeqCst) {
-            let _ = std::fs::remove_file(&out);
-            return Err("Cancelled".to_string());
-        }
-        if failure.is_some() || !wrote {
-            let _ = std::fs::remove_file(&out); // the half-written file of this job (the name was free)
-            return Err(failure.unwrap_or_else(|| "No file was made".to_string()));
-        }
-        Ok(())
+        run_tool(&ffmpeg, &tool, &kind, &input, &opts, &|pct| { let _ = app.emit("tool-progress", json!({ "id": id, "pct": pct })); })
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
+fn stop_tool(tool: &Tool) {
+    tool.cancelled.store(true, Ordering::SeqCst);
+    if let Some(c) = tool.child.lock().unwrap().as_ref() { let _ = c.lock().unwrap().kill(); }
+}
+
 #[tauri::command]
 fn tool_cancel(state: State<Tool>) {
-    if let Some(c) = state.child.lock().unwrap().as_ref() {
-        state.cancelled.store(true, Ordering::SeqCst);
-        let _ = c.lock().unwrap().kill();
-    }
+    stop_tool(&state);
+}
+
+/// Where this app is installed, for the setup text of the AI apps.
+#[tauri::command]
+fn app_path() -> Result<String, String> {
+    std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).map_err(|e| e.to_string())
 }
 
 /* ---------------- Screenshot shortcut ---------------- */
@@ -709,6 +740,7 @@ async fn install_update(app: AppHandle, url: String) -> Result<(), String> {
 }
 
 fn main() {
+    if std::env::args().any(|a| a == "--mcp") { return mcp::serve(); } // AI mode: no window
     let hidden_start = std::env::args().any(|a| a == "--tray");
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
@@ -771,7 +803,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![probe, user_presets, encode, pause, cancel, exists, check_update, install_update, extract_frames, preview_frame, reveal,
-            ffmpeg_info, out_path, ffmpeg_run, tool_cancel, shot_start, shot_shortcut, shot_info, shot_close, shot_show, shot_bytes, shot_save, shot_copy, copy_text, shot_ocr, set_background, set_autostart])
+            ffmpeg_info, ffmpeg_run, tool_cancel, app_path, shot_start, shot_shortcut, shot_info, shot_close, shot_show, shot_bytes, shot_save, shot_copy, copy_text, shot_ocr, set_background, set_autostart])
         .build(tauri::generate_context!())
         .expect("failed to start MyBrake")
         .run(|app, e| {

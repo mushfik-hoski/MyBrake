@@ -1,6 +1,6 @@
 'use strict';
-/* Tools window. Uses `$`, `api`, `queue`, `curId`, `escapeHtml` from index.html. Every job is one or more ffmpeg runs
-   made by the backend (`ffmpeg_run`); the argument lists are built here and the output never overwrites a file. */
+/* Tools window. Uses `$`, `api`, `queue`, `curId`, `escapeHtml` from index.html. The backend (`ffmpeg_run`, jobs.rs) does
+   the work from the options picked here; the size and length figures on screen are estimates. */
 (() => {
 const dlg = $('tools');
 const q = s => dlg.querySelector(s);
@@ -27,6 +27,7 @@ const TOOLS = [
   { id:'size',    i:ico('<path d="M12 3v12M7 10l5 5 5-5M5 20h14"/>'), name:'Target size',      sub:'Shrink a video to an exact size' },
   { id:'image',   i:ico('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="1.5"/><path d="M21 16l-5-5-9 9"/>'), name:'Image compressor', sub:'Smaller photos, same look' },
   { id:'shot',    i:ico('<path d="M4 8V5a1 1 0 011-1h3M16 4h3a1 1 0 011 1v3M20 16v3a1 1 0 01-1 1h-3M8 20H5a1 1 0 01-1-1v-3"/>'), name:'Screenshot',       sub:'Shortcut, markup, Beautify' },
+  { id:'ai',      i:ico('<path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 01-12 0zM12 17v4"/>'), name:'Connect to AI',    sub:'Let Codex or Claude use MyBrake' },
 ];
 
 /* ---------- small building blocks ---------- */
@@ -60,7 +61,6 @@ async function load(kind, path) {
     open(cur);
   } catch (e) { setMsg(String(e), false); }
 }
-const outPath = (input, suffix, ext) => api ? api.invoke('out_path', { input, suffix, ext }) : Promise.resolve(input.replace(/\.[^.\\/]+$/, '') + suffix + '.' + ext);
 
 /* ---------- running a job ---------- */
 function setMsg(text, ok, path) {
@@ -73,47 +73,29 @@ if (api) api.listen('tool-progress', e => {
   if (e.payload.id !== active) return;
   const bar = q('#tProg i'); if (bar) bar.style.width = Math.min(100, e.payload.pct) + '%';
 });
-/* build() -> {attempts:[passes, ...], out, duration}; the next attempt only runs if the one before failed */
-async function go(label, build) {
+/* what() -> {kind, f, opts}: the tool, the file and the picked options */
+async function go(label, what) {
   const btn = q('#tGo'), prog = q('#tProg'), bar = q('#tProg i');
   if (active) { if (api) api.invoke('tool_cancel'); else active = 0; return; }
   q('#tMsg').style.display = 'none';
-  let job;
-  try { job = await build(); } catch (e) { return setMsg(String(e.message || e), false); }
+  const { kind, f, opts } = what();
   const id = active = ++jobId;
   btn.textContent = 'Cancel'; btn.classList.add('cancel'); prog.style.display = 'block'; bar.style.width = '0';
   try {
     if (!api) {                               // plain browser: pretend
       for (let p = 0; p <= 100 && active === id; p += 5) { bar.style.width = p + '%'; await new Promise(r => setTimeout(r, 90)); }
       if (active !== id) throw 'Cancelled';
-    } else {
-      let err = null;
-      for (const passes of job.attempts) {
-        try { await api.invoke('ffmpeg_run', { id, passes, out: job.out, duration: job.duration }); err = null; break; }
-        catch (e) { err = e; if (String(e) === 'Cancelled') break; }
-      }
-      if (err) throw err;
     }
-    setMsg('Saved ' + baseName(job.out) + '.', true, job.out);
+    const out = api ? await api.invoke('ffmpeg_run', { id, kind, input: f.path, opts }) : f.path;
+    setMsg('Saved ' + baseName(out) + '.', true, out);
   } catch (e) { setMsg(String(e) === 'Cancelled' ? 'Cancelled.' : 'Could not finish: ' + e, false); }
   finally { active = 0; btn.textContent = label; btn.classList.remove('cancel'); prog.style.display = 'none'; }
 }
-const wire = (label, build) => { const b = q('#tGo'); if (b) b.onclick = () => go(label, build); };
+const wire = (label, what) => { const b = q('#tGo'); if (b) b.onclick = () => go(label, what); };
 
 /* ---------- the tools ---------- */
-const MAP = ['-map', '0:v:0', '-map', '0:a:0?'];
-const crf = { H264:{ Small:28, Balanced:23, High:18 }, H265:{ Small:30, Balanced:26, High:22 }, VP9:{ Small:38, Balanced:32, High:28 } };
-const FORMATS = {
-  'MP4 (H.264)':     { ext:'mp4',  v:true,  enc: c => ['-c:v','libx264','-crf',String(crf.H264[c.q]),'-preset','medium','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k','-movflags','+faststart'] },
-  'MP4 (H.265)':     { ext:'mp4',  v:true,  enc: c => ['-c:v','libx265','-crf',String(crf.H265[c.q]),'-preset','medium','-pix_fmt','yuv420p','-tag:v','hvc1','-c:a','aac','-b:a','160k','-movflags','+faststart'] },
-  'MOV':             { ext:'mov',  v:true,  enc: c => ['-c:v','libx264','-crf',String(crf.H264[c.q]),'-preset','medium','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k'] },
-  'MKV':             { ext:'mkv',  v:true,  enc: c => ['-c:v','libx264','-crf',String(crf.H264[c.q]),'-preset','medium','-pix_fmt','yuv420p','-c:a','aac','-b:a','160k'] },
-  'WebM':            { ext:'webm', v:true,  enc: c => ['-c:v','libvpx-vp9','-crf',String(crf.VP9[c.q]),'-b:v','0','-row-mt','1','-c:a','libopus','-b:a','128k'] },
-  'GIF':             { ext:'gif',  v:true,  gif:true },
-  'MP3 (audio only)':{ ext:'mp3',  v:false, enc: c => ['-vn','-map','0:a:0','-c:a','libmp3lame','-q:a',{ Small:'5', Balanced:'2', High:'0' }[c.q]] },
-  'WAV (audio only)':{ ext:'wav',  v:false, enc: () => ['-vn','-map','0:a:0','-c:a','pcm_s16le'] },
-};
-// can the streams just be copied into the new wrapper?
+const FORMATS = { 'MP4 (H.264)':{ v:true }, 'MP4 (H.265)':{ v:true }, 'MOV':{ v:true }, 'MKV':{ v:true }, 'WebM':{ v:true }, 'GIF':{ v:true, gif:true }, 'MP3 (audio only)':{}, 'WAV (audio only)':{} };
+// for the estimate only; jobs.rs decides for real
 const canCopy = (fmt, m) => m.hasVideo && ((fmt === 'MP4 (H.264)' && m.vcodec === 'h264' && ['aac','mp3',''].includes(m.acodec))
   || (fmt === 'MP4 (H.265)' && m.vcodec === 'hevc' && ['aac','mp3',''].includes(m.acodec)) || (fmt === 'MOV' && ['h264','hevc'].includes(m.vcodec)) || fmt === 'MKV');
 
@@ -138,15 +120,7 @@ const VIEWS = {
         q('#q').onclick = e => pick(e, v => { c.q = v; upd(); });
         q('#copy').onclick = e => { c.copy = flip(e.currentTarget); upd(); };
         upd();
-        wire('Convert', async () => {
-          const f = FORMATS[c.fmt]; if (f.v && !media.hasVideo) throw 'This file has no picture. Choose an audio format.';
-          const out = await outPath(media.path, '_converted', f.ext), inp = ['-i', media.path];
-          const attempts = [];
-          if (c.copy && f.v && canCopy(c.fmt, media)) attempts.push([[...inp, ...MAP, '-c', 'copy', ...(c.fmt === 'MP4 (H.265)' ? ['-tag:v','hvc1'] : []), ...(f.ext === 'mp4' ? ['-movflags','+faststart'] : []), out]]);
-          if (f.gif) attempts.push([[...inp, '-an', '-t', '15', '-vf', 'fps=12,scale=720:-2:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse', '-loop', '0', out]]);
-          else attempts.push([[...inp, ...(f.v ? MAP : []), ...f.enc(c), out]]);
-          return { attempts, out, duration: media.duration };
-        });
+        wire('Convert', () => ({ kind:'convert', f:media, opts:{ format:c.fmt, quality:c.q, copy:c.copy } }));
       } };
   },
 
@@ -162,14 +136,7 @@ const VIEWS = {
       bind() {
         q('#look').onclick = e => pick(e, v => c.look = v);
         q('#codec').onclick = e => pick(e, v => c.codec = v);
-        wire('Convert to SDR', async () => {
-          if (!media.hasVideo) throw 'This file has no picture.';
-          const tm = { 'Natural':['100','hable'], 'Brighter':['60','hable'], 'Keep detail':['100','mobius'] }[c.look];
-          const vf = `zscale=t=linear:npl=${tm[0]},format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=${tm[1]}:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p`;
-          const out = await outPath(media.path, '_SDR', 'mp4');
-          const enc = c.codec === 'H.265' ? ['-c:v','libx265','-crf','22','-tag:v','hvc1'] : ['-c:v','libx264','-crf','18'];
-          return { attempts:[[['-i', media.path, ...MAP, '-vf', vf, ...enc, '-preset','medium','-colorspace','bt709','-color_primaries','bt709','-color_trc','bt709','-c:a','aac','-b:a','192k','-movflags','+faststart', out]]], out, duration: media.duration };
-        });
+        wire('Convert to SDR', () => ({ kind:'hdr', f:media, opts:{ look:c.look, codec:c.codec } }));
       } };
   },
 
@@ -201,15 +168,7 @@ const VIEWS = {
         q('#b').oninput = e => { c.b = +e.target.value; upd('b'); };
         q('#mode').onclick = e => pick(e, v => c.mode = v);
         upd(); showFrame(c.a);
-        wire('Cut and save', async () => {
-          if (!media.hasVideo) throw 'This file has no picture. Use Audio extractor for sound files.';
-          const fast = c.mode.startsWith('Fast'), len = c.b - c.a;
-          const ext = fast ? (media.name.split('.').pop() || 'mp4').toLowerCase() : 'mp4';
-          const out = await outPath(media.path, '_cut', ext), head = ['-ss', String(c.a), '-i', media.path, '-t', String(len)];
-          const args = fast ? [...head, '-map','0:v:0','-map','0:a:0?','-c','copy','-avoid_negative_ts','make_zero', out]
-            : [...head, ...MAP, '-c:v','libx264','-crf','18','-preset','medium','-pix_fmt','yuv420p','-c:a','aac','-b:a','192k','-movflags','+faststart', out];
-          return { attempts:[[args]], out, duration: len };
-        });
+        wire('Cut and save', () => ({ kind:'trim', f:media, opts:{ start:c.a, end:c.b, exact:!c.mode.startsWith('Fast') } }));
       } };
   },
 
@@ -234,18 +193,7 @@ const VIEWS = {
         q('#br').onclick = e => pick(e, v => { c.br = v; upd(); });
         q('#cp').onclick = e => { c.copy = flip(e.currentTarget); upd(); };
         upd();
-        wire('Extract audio', async () => {
-          if (!media.hasAudio) throw 'This file has no sound.';
-          const base = ['-i', media.path, '-vn', '-map', '0:a:0'];
-          let ext, enc;
-          if (c.copy && copyExt) { ext = copyExt; enc = ['-c:a', 'copy']; }
-          else if (c.fmt === 'MP3') { ext = 'mp3'; enc = ['-c:a','libmp3lame','-b:a', c.br.split(' ')[0] + 'k']; }
-          else if (c.fmt === 'AAC (M4A)') { ext = 'm4a'; enc = ['-c:a','aac','-b:a', c.br.split(' ')[0] + 'k']; }
-          else if (c.fmt === 'WAV') { ext = 'wav'; enc = ['-c:a','pcm_s16le']; }
-          else { ext = 'flac'; enc = ['-c:a','flac']; }
-          const out = await outPath(media.path, '_audio', ext);
-          return { attempts:[[[...base, ...enc, out]]], out, duration: media.duration };
-        });
+        wire('Extract audio', () => ({ kind:'audio', f:media, opts:{ format:c.fmt, bitrate:parseInt(c.br), copy:!!(c.copy && copyExt) } }));
       } };
   },
 
@@ -272,16 +220,7 @@ const VIEWS = {
         q('#mb').oninput = e => { c.mb = Math.max(1, +e.target.value || 1); upd(); };
         q('#chips').onclick = e => { const b = e.target.closest('button'); if (!b) return; c.mb = +b.dataset.m; q('#mb').value = c.mb; upd(); };
         upd();
-        wire('Compress', async () => {
-          if (!media.hasVideo) throw 'This file has no picture.';
-          if (c.mb * 1048576 >= media.size) throw 'This video is already smaller than that.';
-          const p = plan(); if (p.kbps < 100) throw 'That size is too small for this length of video. Try a larger size.';
-          const out = await outPath(media.path, `_${c.mb}MB`, 'mp4');
-          const v = ['-c:v','libx264','-b:v',p.kbps + 'k','-preset','medium','-pix_fmt','yuv420p', ...(p.H ? ['-vf', `scale=-2:${p.H}`] : []), '-passlogfile', '{TMP}'];
-          const one = [['-i', media.path, '-map','0:v:0', ...v, '-pass','1','-an','-f','null','NUL'],
-                       ['-i', media.path, ...MAP, ...v, '-pass','2','-c:a','aac','-b:a','128k','-movflags','+faststart', out]];
-          return { attempts:[one], out, duration: media.duration };
-        });
+        wire('Compress', () => ({ kind:'size', f:media, opts:{ mb:c.mb } }));
       } };
   },
 
@@ -308,14 +247,7 @@ const VIEWS = {
         q('#w').onchange = e => { c.w = e.target.value; upd(); };
         q('#meta').onclick = e => c.meta = flip(e.currentTarget);
         upd();
-        wire('Compress', async () => {
-          const ext = { JPG:'jpg', WebP:'webp', AVIF:'avif', PNG:'png' }[c.fmt];
-          const enc = { JPG:['-q:v', String(Math.round(31 - c.q / 100 * 29))], WebP:['-c:v','libwebp','-quality', String(c.q)],
-                        AVIF:['-c:v','libaom-av1','-crf', String(Math.round(63 - c.q * .5)),'-cpu-used','6','-still-picture','1','-pix_fmt','yuv420p'], PNG:['-compression_level','9'] }[c.fmt];
-          const vf = c.w === 'Original' ? [] : ['-vf', `scale='if(gt(iw,ih),min(${c.w},iw),-2)':'if(gt(iw,ih),-2,min(${c.w},ih))'`];
-          const out = await outPath(photo.path, '_small', ext);
-          return { attempts:[[['-i', photo.path, '-frames:v','1', ...vf, ...(c.meta ? ['-map_metadata','-1'] : []), ...enc, out]]], out, duration: 0 };
-        });
+        wire('Compress', () => ({ kind:'image', f:photo, opts:{ format:c.fmt, quality:c.q, longest_side: c.w === 'Original' ? 0 : +c.w, remove_metadata:c.meta } }));
       } };
   },
 
@@ -323,17 +255,37 @@ const VIEWS = {
     const on = k => lsGet(k) === '1';
     return { title:'Screenshot', sub:'A quiet shortcut that works from anywhere. No window to open.', file:null,
       html: () => row('Shortcut', 'Press it, then drag a box around what you want', `<span class="t-keys" id="tKeys"><span>Win</span><span>C</span></span>`) +
-        row('Colour picker', 'Press it, then click any pixel to copy its colour', `<span class="t-keys" id="tPick"><span>Alt</span><span>C</span></span>`) +
+        row('Colour picker', 'Press it, then click any pixel to copy its colour', `<span class="t-keys" id="tPickKeys"><span>Alt</span><span>C</span></span>`) +
         row('Keep MyBrake in the tray', 'Closing the window hides MyBrake instead of quitting, so the shortcut keeps working. Quit from the tray icon.', sw('bg', lsGet('bg') !== '0')) +
         row('Start with Windows', 'Starts hidden in the tray when you sign in', sw('auto', on('auto'))) +
         `<div class="t-est"><span class="t-pill">Plain, sharp PNG by default</span><span class="t-pill">Saved in <b>Pictures\\MyBrake</b> and copied</span><span class="t-pill">Beautify, markup and blur are in the editor</span></div>` +
         `<button class="t-go" id="tShot">Take a screenshot now</button><div class="t-msg" id="tMsg"></div>`,
       bind() {
-        if (api) api.invoke('shot_shortcut').then(k => { q('#tKeys').innerHTML = k.shot.split('+').map(x => `<span>${x}</span>`).join(''); if (!k.pick) q('#tPick').textContent = 'Not available (another app uses Alt+C)'; }).catch(() => {});   // shows the shortcut that is really active
+        if (api) api.invoke('shot_shortcut').then(k => { q('#tKeys').innerHTML = k.shot.split('+').map(x => `<span>${x}</span>`).join(''); if (!k.pick) q('#tPickKeys').textContent = 'Not available (another app uses Alt+C)'; }).catch(() => {});   // shows the shortcut that is really active
         q('#bg').onclick = e => { const v = flip(e.currentTarget); lsSet('bg', v ? '1' : '0'); if (api) api.invoke('set_background', { on: v }); };
         q('#auto').onclick = async e => { const b = e.currentTarget, v = flip(b); lsSet('auto', v ? '1' : '0');
           if (api) try { await api.invoke('set_autostart', { on: v }); } catch (err) { b.setAttribute('aria-checked', !v); setMsg(String(err), false); } };
         q('#tShot').onclick = () => { if (!api) return setMsg('The screenshot shortcut works in the installed app.', true); dlg.close(); setTimeout(() => api.invoke('shot_start'), 250); };
+      } };
+  },
+
+  ai() {
+    const block = (id, t, s) => `<div class="t-row"><div class="t"><b>${t}</b><span class="wrap">${s}</span></div><button class="lnk" data-copy="${id}">Copy</button></div><pre class="t-code" id="${id}"></pre>`;
+    return { title:'Connect to AI', sub:'Then ask it things like “compress every video in this folder to under 10 MB”.', file:null,
+      html: () => block('aiCodex', 'Codex', 'Paste this at the end of the file .codex\\config.toml in your user folder, then restart Codex.') +
+        block('aiCode', 'Claude Code', 'Run this once in a terminal.') +
+        block('aiDesk', 'Claude Desktop', 'Settings, Developer, Edit Config. Paste this in, then restart Claude. If the file already has text, add only the mcpServers part.') +
+        `<div class="t-est"><span class="t-pill">Originals are never changed</span><span class="t-pill">Work is done on this PC</span><span class="t-pill">The AI sees file names and results, not your screen</span></div><div class="t-msg" id="tMsg"></div>`,
+      async bind() {
+        const exe = api ? await api.invoke('app_path') : 'C:\\Users\\You\\AppData\\Local\\MyBrake\\mybrake.exe', str = JSON.stringify(exe);
+        if (cur !== 'ai') return;             // another tool was opened meanwhile
+        q('#aiCodex').textContent = `[mcp_servers.mybrake]\ncommand = ${str}\nargs = ["--mcp"]`;
+        q('#aiCode').textContent = `claude mcp add --scope user mybrake -- "${exe}" --mcp`;
+        q('#aiDesk').textContent = JSON.stringify({ mcpServers: { mybrake: { command: exe, args: ['--mcp'] } } }, null, 2);
+        dlg.querySelectorAll('[data-copy]').forEach(b => b.onclick = async () => {
+          const text = q('#' + b.dataset.copy).textContent;
+          try { if (api) await api.invoke('copy_text', { text }); else await navigator.clipboard.writeText(text); b.textContent = 'Copied'; setTimeout(() => b.textContent = 'Copy', 1500); } catch (e) { setMsg(String(e), false); }
+        });
       } };
   },
 };
@@ -359,5 +311,4 @@ $('openTools').onclick = async () => {
   open(cur); dlg.showModal();
 };
 if (api) api.invoke('set_background', { on: lsGet('bg') !== '0' });
-window.MyBrakeTools = { open, FORMATS, canCopy };
 })();
