@@ -13,9 +13,6 @@
   [hidden]{display:none!important}
   #hov{position:fixed;display:none;border:1.5px solid rgba(255,255,255,.9);background:rgba(255,255,255,.05);pointer-events:none}
   #hint{position:fixed;left:50%;top:16px;transform:translateX(-50%);display:flex}
-  #loupe{position:fixed;display:none;pointer-events:none;z-index:5;text-align:center}
-  #loupe canvas{width:132px;height:132px;border-radius:50%;border:3px solid #fff;box-shadow:0 6px 20px rgba(0,0,0,.5);display:block;image-rendering:pixelated}
-  #loupe b{display:inline-block;margin-top:6px;background:#111;color:#fff;font:600 13px/1 ui-monospace,Consolas,monospace;padding:5px 9px;border-radius:8px}
   .tb .own{background:conic-gradient(#ff3b30,#ffcc00,#34c759,#0a84ff,#bf5af2,#ff3b30)}
   #hint button{border:0;border-radius:10px;height:36px;padding:0 16px;cursor:pointer;font-weight:500;font-size:13px;background:rgba(25,25,27,.92);color:#ededed;box-shadow:0 8px 24px rgba(0,0,0,.4),0 0 0 1px rgba(255,255,255,.1)}#hint button:hover{background:#2e2e31}
   #ed{position:fixed;inset:0;display:none;pointer-events:none}
@@ -53,7 +50,7 @@
 </head>
 <body>
 <img id="bg" alt="">
-<div id="dim"></div><div id="hov"></div><div id="loupe"><canvas id="lc" width="132" height="132"></canvas><b id="lx">#------</b></div><div id="sel"><span id="dimTxt"></span></div>
+<div id="dim"></div><div id="hov"></div><div id="sel"><span id="dimTxt"></span></div>
 <div id="hint"><button id="whole" title="Save and copy the whole screen">Whole screen</button></div>
 
 <div id="ed">
@@ -91,11 +88,6 @@
   <div class="box" id="box"><canvas id="cv"></canvas><input id="txt" aria-label="Text"></div>
   <input type="file" id="file" accept="image/*" hidden>
 </div>
-<div class="panel" id="cres" role="dialog" aria-label="Picked colour" style="left:50%;top:50%;transform:translate(-50%,-50%);width:min(340px,94vw)">
-  <div class="prow"><span id="cbig" style="width:44px;height:44px;border-radius:10px;box-shadow:0 0 0 1px rgba(255,255,255,.3)"></span><b id="cname" style="flex:1"></b><div class="tb" style="position:static"><button id="cclose" title="Close (Esc)" aria-label="Close">✕</button></div></div>
-  <div id="cfmts"></div>
-  <div class="sw" id="chist" aria-label="Recent colours"></div>
-</div>
 <div id="toast" role="status"></div>
 
 <script>
@@ -110,22 +102,19 @@ let base = null, items = [], cur = null, u = 1, P = 0;
 const close = () => inv('shot_close');
 addEventListener('keydown', e => {
   if (e.key === 'Escape') { if ($('txt').style.display === 'block') { $('txt').style.display = 'none'; return; } close(); }
-  if (picking && pickKey(e)) return e.preventDefault();
-  if (e.key.toLowerCase() === 'c' && !edit && !sel0 && !e.ctrlKey) togglePick();
   if (e.key === 'Enter' && !edit && !sel0) crop(0, 0, innerWidth, innerHeight);
   if (e.ctrlKey && e.key.toLowerCase() === 'z' && edit && base) { e.preventDefault(); items.pop(); draw(); }
 });
-addEventListener('keyup', e => { if (e.key === lastArrow) lastArrow = ''; });
 let noteT = 0;
 function note(m, ms) { toast(m); clearTimeout(noteT); noteT = setTimeout(() => { $('toast').style.display = 'none'; }, ms || 1400); }   // hides itself, the editor stays open
 function toast(m, ms) { const t = $('toast'); t.textContent = m; t.style.display = 'block'; if (ms) setTimeout(close, ms); }
 
 /* ---------- 1. the whole screen, pick a box ---------- */
-let picking = false, pcv = null, sel0 = null, shotImg = $('bg'), edit = false, rect = null, src = null, ocrP = null, cs = 1, hov = null, winList = [], org = [0, 0], shown = 0;
+let sel0 = null, shotImg = $('bg'), edit = false, rect = null, src = null, ocrP = null, cs = 1, hov = null, winList = [], org = [0, 0], shown = 0;
 const hexA = (h, a) => { const n = parseInt(h.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a})`; };
 function reset() {   // the window is reused, so every screenshot starts from a clean page
-  items = []; cur = null; base = null; edit = false; rect = null; ocrP = null; sel0 = null; hov = null; picking = false; pcv = null; $('loupe').style.display = 'none';
-  S.tool = 'pen'; S.beauty = false; zoom = 0; lastE = null; lastArrow = ''; $('cres').classList.remove('on');
+  items = []; cur = null; base = null; edit = false; rect = null; ocrP = null; sel0 = null; hov = null;
+  S.tool = 'pen'; S.beauty = false;
   document.querySelectorAll('[data-t]').forEach(x => x.setAttribute('aria-pressed', x.dataset.t === 'pen'));
   $('bt').setAttribute('aria-pressed', false); $('panel').classList.remove('on'); $('opts').classList.remove('on'); $('swatches').hidden = true;
   Object.assign($('ed').style, { display: 'none', visibility: 'visible' }); $('txt').style.display = 'none'; $('toast').style.display = 'none';
@@ -136,7 +125,6 @@ async function begin() {
   const info = await inv('shot_info');
   if (!info || info.id === shown) return;   // nothing new
   shown = info.id; reset(); winList = info.windows || []; org = [info.x, info.y];
-  if (info.pick) togglePick();   // Alt+C: straight to the colour picker
   const old = shotImg.src;
   // bytes come through the app (not a file link), so the picture is same-origin and the canvas can be exported
   shotImg.src = URL.createObjectURL(new Blob([await inv('shot_bytes')], { type: 'image/bmp' }));
@@ -146,10 +134,9 @@ async function begin() {
 }
 T.event.listen('shot-begin', begin); begin();
 const kx = () => shotImg.naturalWidth / innerWidth, ky = () => shotImg.naturalHeight / innerHeight;
-$('dim').onpointerdown = e => { if (edit) return; if (picking) { e.preventDefault(); if (e.button !== 2) pickClick(e, e.button === 1); return; } $('hint').style.display = 'none'; sel0 = { x: e.clientX, y: e.clientY }; $('dim').setPointerCapture(e.pointerId); $('sel').style.display = 'block'; $('dim').style.background = 'none'; };
+$('dim').onpointerdown = e => { if (edit) return; $('hint').style.display = 'none'; sel0 = { x: e.clientX, y: e.clientY }; $('dim').setPointerCapture(e.pointerId); $('sel').style.display = 'block'; $('dim').style.background = 'none'; };
 $('dim').onpointermove = e => {
   if (edit) return;
-  if (picking) return pickMove(e);
   if (!sel0) return hover(e);
   if (Math.hypot(e.clientX - sel0.x, e.clientY - sel0.y) > 5) $('hov').style.display = 'none';
   const l = Math.min(sel0.x, e.clientX), t = Math.min(sel0.y, e.clientY), w = Math.abs(e.clientX - sel0.x), h = Math.abs(e.clientY - sel0.y);
@@ -164,94 +151,7 @@ $('dim').onpointerup = e => {
   crop(l, t, w, h);
 };
 $('whole').onclick = () => { crop(0, 0, innerWidth, innerHeight, true); $('ed').style.visibility = 'hidden'; $('sel').style.display = 'none'; $('save').onclick(); };
-// eyedropper: move over the frozen screen, click to copy the colour of that pixel as #RRGGBB
-const hex2 = n => n.toString(16).padStart(2, '0');
-function pixelAt(e) {
-  if (!pcv) { pcv = document.createElement('canvas'); pcv.width = shotImg.naturalWidth; pcv.height = shotImg.naturalHeight; pcv.getContext('2d', { willReadFrequently: true }).drawImage(shotImg, 0, 0); }
-  const x = Math.min(pcv.width - 1, Math.max(0, Math.round(e.clientX * kx()))), y = Math.min(pcv.height - 1, Math.max(0, Math.round(e.clientY * ky())));
-  const d = pcv.getContext('2d').getImageData(x, y, 1, 1).data;
-  return { x, y, hex: '#' + hex2(d[0]) + hex2(d[1]) + hex2(d[2]) };
-}
-function togglePick() {
-  picking = !picking;
-  $('hint').style.display = picking ? 'none' : 'flex'; $('hov').style.display = 'none'; hov = null;
-  $('loupe').style.display = 'none'; $('dim').style.cursor = picking ? 'crosshair' : ''; $('dim').style.background = picking ? 'none' : '';
-}
-function pickMove(e) {
-  lastE = { clientX: e.clientX, clientY: e.clientY };
-  const p = pixelAt(e), lc = $('lc').getContext('2d'), lp = $('loupe'), n = SPANS[zoom], half = (n - 1) / 2, cell = 132 / n;
-  lc.imageSmoothingEnabled = false; lc.clearRect(0, 0, 132, 132); lc.drawImage(pcv, p.x - half, p.y - half, n, n, 0, 0, 132, 132);
-  lc.strokeStyle = '#fff'; lc.lineWidth = 2; lc.strokeRect(half * cell, half * cell, cell, cell); lc.strokeStyle = '#000'; lc.lineWidth = 1; lc.strokeRect(half * cell - 1.5, half * cell - 1.5, cell + 3, cell + 3);
-  $('lx').textContent = p.hex.toUpperCase() + ' · ' + colourName(p.hex);
-  Object.assign(lp.style, { display: 'block', left: Math.min(e.clientX + 24, innerWidth - 150) + 'px', top: Math.min(e.clientY + 24, innerHeight - 180) + 'px' });
-}
-/* Controls modelled on Microsoft PowerToys' Color Picker (MIT, see THIRD-PARTY-NOTICES.md):
-   scroll zooms, arrows move (faster while held), Enter/Space/left click picks and shows the result, middle click picks and closes, right click/Backspace cancels */
-const SPANS = [11, 9, 7, 5, 3];
-let zoom = 0, lastE = null, lastArrow = '', speed = 1;
-function pickKey(e) {
-  const move = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] }[e.key];
-  if (e.key === 'Backspace') { close(); return true; }
-  if (!lastE) return false;
-  if (e.key === 'Enter' || e.key === ' ') { pickClick(lastE); return true; }
-  if (!move) return false;
-  speed = e.key === lastArrow ? speed + 1 : 1; lastArrow = e.key;
-  const clamp = (v, max) => Math.min(max - 1, Math.max(0, v));
-  pickMove({ clientX: clamp(lastE.clientX + move[0] * speed / kx(), innerWidth), clientY: clamp(lastE.clientY + move[1] * speed / ky(), innerHeight) });
-  return true;
-}
-$('dim').onwheel = e => {
-  if (!picking) return;
-  zoom = Math.min(SPANS.length - 1, Math.max(0, zoom + (e.deltaY < 0 ? 1 : -1)));
-  pickMove(lastE || e);
-};
-addEventListener('contextmenu', e => { e.preventDefault(); if (picking) close(); });
-function formats(hex) {
-  const n = parseInt(hex.slice(1), 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
-  const mx = Math.max(r, g, b) / 255, mn = Math.min(r, g, b) / 255, d = mx - mn, l = (mx + mn) / 2;
-  const s = d ? d / (1 - Math.abs(2 * l - 1)) : 0;
-  let h = !d ? 0 : mx === r / 255 ? ((g - b) / 255 / d + 6) % 6 : mx === g / 255 ? (b - r) / 255 / d + 2 : (r - g) / 255 / d + 4;
-  return [['HEX', hex.toUpperCase()], ['RGB', `rgb(${r}, ${g}, ${b})`], ['HSL', `hsl(${Math.round(h * 60)}, ${Math.round(s * 100)}%, ${Math.round(l * 100)}%)`]];
-}
-const addRecent = (list, hex) => [hex, ...list.filter(c => c !== hex)].slice(0, 20);
-const recent = () => { try { const v = JSON.parse(localStorage.getItem('colours')); return Array.isArray(v) ? v.filter(c => /^#[0-9A-F]{6}$/.test(c)) : []; } catch (e) { return []; } };
-function showColour(hex) {
-  $('cbig').style.background = hex; $('cname').textContent = colourName(hex);
-  $('cfmts').innerHTML = formats(hex).map(([k, v]) => `<div class="prow" style="margin:4px 0"><label style="width:36px">${k}</label><span style="flex:1;font-family:Consolas,monospace">${v}</span><button data-v="${v}" style="border:0;border-radius:8px;padding:5px 10px;background:#33333a;cursor:pointer">Copy</button></div>`).join('');
-  $('chist').innerHTML = recent().map(c => `<button data-c="${c}" style="background:${c}" title="${c}" aria-label="Colour ${c}"></button>`).join('');
-}
-$('cres').onclick = async e => {
-  const b = e.target.closest('button'); if (!b) return;
-  if (b.id === 'cclose') return close();
-  if (b.dataset.c) return showColour(b.dataset.c);
-  try { await copyText(b.dataset.v); note('Copied ' + b.dataset.v); } catch (err) { note('Could not copy', 1800); }
-};
-async function pickClick(e, andClose) {
-  const hexv = pixelAt(e).hex.toUpperCase();
-  const name = colourName(hexv);
-  picking = false; edit = true; $('loupe').style.display = 'none';
-  try { localStorage.setItem('colours', JSON.stringify(addRecent(recent(), hexv))); } catch (e3) { /* history is optional */ }
-  let copied = true;
-  try { await copyText(hexv); } catch (e2) { copied = false; }
-  const msg = copied ? `Copied ${hexv} · ${name}` : `Colour is ${hexv} · ${name} (could not copy)`;
-  if (andClose) return toast(msg, 900);
-  showColour(hexv); $('cres').classList.add('on'); note(msg);
-}
 const copyText = async s => { try { await navigator.clipboard.writeText(s); } catch (e) { await inv('copy_text', { text: s }); } };
-// a plain-words name for a colour, from its hue, lightness and strength (built-in rules, no internet)
-function colourName(hex) {
-  const n = parseInt(hex.slice(1), 16), r = (n >> 16) / 255, g = ((n >> 8) & 255) / 255, b = (n & 255) / 255;
-  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2, d = mx - mn;
-  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-  let h = d === 0 ? 0 : mx === r ? ((g - b) / d + 6) % 6 : mx === g ? (b - r) / d + 2 : (r - g) / d + 4; h *= 60;
-  const cap = t => t[0].toUpperCase() + t.slice(1);
-  if (s < .12 || d < .06) return l < .08 ? 'Black' : l > .95 ? 'White' : cap(l < .3 ? 'dark grey' : l < .6 ? 'grey' : 'light grey');
-  if (h >= 15 && h < 45 && l < .45) return cap((l < .22 ? 'dark ' : '') + 'brown');
-  const hue = [[10,'red'],[22,'red-orange'],[40,'orange'],[50,'amber'],[66,'yellow'],[85,'lime'],[150,'green'],[175,'teal'],[192,'cyan'],[215,'sky blue'],[245,'blue'],[265,'indigo'],[290,'purple'],[320,'magenta'],[345,'pink'],[361,'red']].find(q => h < q[0])[1];
-  const tone = l < .2 ? 'very dark ' : l < .35 ? 'dark ' : l > .88 ? 'pale ' : l > .7 ? (s < .6 ? 'soft ' : 'light ') : s < .35 ? 'dusty ' : s > .85 && l > .42 && l < .62 ? 'bright ' : '';
-  return cap(tone + hue);
-}
-
 // hover a window to outline it; click once to capture just that window
 function hover(e) {
   const px = e.clientX * kx() + org[0], py = e.clientY * ky() + org[1];

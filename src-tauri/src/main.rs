@@ -17,7 +17,7 @@ use std::sync::{Arc, Mutex};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::TrayIconBuilder;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, RunEvent, State, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tauri_plugin_global_shortcut::{Code, GlobalShortcutExt, Modifiers, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
@@ -488,8 +488,7 @@ fn build_shot_window(app: &AppHandle) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// pick = open straight into the colour picker (Alt+C)
-fn start_shot(app: &AppHandle, pick: bool) -> Result<(), String> {
+fn start_shot(app: &AppHandle) -> Result<(), String> {
     let win = match app.get_webview_window("shot") {
         Some(w) => w,
         None => {
@@ -506,7 +505,7 @@ fn start_shot(app: &AppHandle, pick: bool) -> Result<(), String> {
     let file = std::env::temp_dir().join("mybrake-shot.bmp");
     shot::write_bmp(&file, &cap)?;
     let id = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
-    *app.state::<ShotInfo>().0.lock().unwrap() = Some(json!({ "id": id, "pick": pick, "x": cap.x, "y": cap.y, "w": cap.w, "h": cap.h, "windows": windows }));
+    *app.state::<ShotInfo>().0.lock().unwrap() = Some(json!({ "id": id, "x": cap.x, "y": cap.y, "w": cap.w, "h": cap.h, "windows": windows }));
     let _ = win.emit("shot-begin", ()); // the page loads the picture, then asks to be shown (shot_show)
     Ok(())
 }
@@ -532,13 +531,13 @@ fn shot_show(app: AppHandle, state: State<ShotInfo>) {
 #[tauri::command]
 fn shot_shortcut(app: AppHandle) -> Value {
     let gs = app.global_shortcut();
-    json!({ "shot": if gs.is_registered("super+c") { "Win+C" } else { "Ctrl+Shift+S" }, "pick": gs.is_registered("alt+c") })
+    json!({ "shot": if gs.is_registered("super+c") { "Win+C" } else { "Ctrl+Shift+S" } })
 }
 
 /// Starts a screenshot (the shortcut does the same). Done off the UI thread so the window can be built.
 #[tauri::command]
 fn shot_start(app: AppHandle) {
-    tauri::async_runtime::spawn(async move { let _ = start_shot(&app, false); });
+    tauri::async_runtime::spawn(async move { let _ = start_shot(&app); });
 }
 
 #[tauri::command]
@@ -747,11 +746,10 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, shortcut, event| {
+                .with_handler(|app, _shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
                         let app = app.clone();
-                        let pick = shortcut.matches(Modifiers::ALT, Code::KeyC) || shortcut.matches(Modifiers::SUPER | Modifiers::SHIFT, Code::KeyC);
-                        tauri::async_runtime::spawn(async move { let _ = start_shot(&app, pick); });
+                        tauri::async_runtime::spawn(async move { let _ = start_shot(&app); });
                     }
                 })
                 .build(),
@@ -766,8 +764,6 @@ fn main() {
             if app.global_shortcut().register("super+c").is_err() {
                 let _ = app.global_shortcut().register("ctrl+shift+s");
             }
-            let _ = app.global_shortcut().register("alt+c"); // colour picker; optional like the rest
-            let _ = app.global_shortcut().register("super+shift+c"); // PowerToys' colour picker keys; fails quietly if PowerToys holds them
             let tray_ok = (|| -> Result<(), Box<dyn std::error::Error>> {
                 let open = MenuItem::with_id(app, "open", "Open MyBrake", true, None::<&str>)?;
                 let shot = MenuItem::with_id(app, "shot", "Take a screenshot", true, None::<&str>)?;
@@ -775,7 +771,7 @@ fn main() {
                 let menu = Menu::with_items(app, &[&open, &shot, &quit])?;
                 let mut tray = TrayIconBuilder::new().tooltip("MyBrake").menu(&menu).on_menu_event(|app, ev| match ev.id.as_ref() {
                     "open" => show_main(app),
-                    "shot" => { let app = app.clone(); tauri::async_runtime::spawn(async move { let _ = start_shot(&app, false); }); }
+                    "shot" => { let app = app.clone(); tauri::async_runtime::spawn(async move { let _ = start_shot(&app); }); }
                     "quit" => app.exit(0),
                     _ => {}
                 });

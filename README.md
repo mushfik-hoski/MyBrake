@@ -41,4 +41,4 @@ It copies the real screen pixels with Windows GDI (`src-tauri/src/shot.rs`), sho
 box. The result is a plain PNG by default. Markup (mark, highlight, box, circle, arrow, text, blur) and Beautify
 (background, padding, corners, shadow) are optional. Saved in `Pictures\MyBrake` and copied to the clipboard.
 Copy text and Hide private info (emails, passwords, long numbers) use Windows' built-in text reader (`Windows.Media.Ocr`),
-offline. `Alt+C` or `Win+Shift+C` opens the colour picker; scroll to zoom, arrows to nudge, left click to copy and see HEX/RGB/HSL and recent colours, middle click to copy and close, right click to cancel.
+offline.
