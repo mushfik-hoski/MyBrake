@@ -750,7 +750,7 @@ fn main() {
                 .with_handler(|app, shortcut, event| {
                     if event.state() == ShortcutState::Pressed {
                         let app = app.clone();
-                        let pick = shortcut.matches(Modifiers::ALT, Code::KeyC);
+                        let pick = shortcut.matches(Modifiers::ALT, Code::KeyC) || shortcut.matches(Modifiers::SUPER | Modifiers::SHIFT, Code::KeyC);
                         tauri::async_runtime::spawn(async move { let _ = start_shot(&app, pick); });
                     }
                 })
@@ -767,6 +767,7 @@ fn main() {
                 let _ = app.global_shortcut().register("ctrl+shift+s");
             }
             let _ = app.global_shortcut().register("alt+c"); // colour picker; optional like the rest
+            let _ = app.global_shortcut().register("super+shift+c"); // PowerToys' colour picker keys; fails quietly if PowerToys holds them
             let tray_ok = (|| -> Result<(), Box<dyn std::error::Error>> {
                 let open = MenuItem::with_id(app, "open", "Open MyBrake", true, None::<&str>)?;
                 let shot = MenuItem::with_id(app, "shot", "Take a screenshot", true, None::<&str>)?;
